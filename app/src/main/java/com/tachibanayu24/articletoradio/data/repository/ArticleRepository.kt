@@ -71,6 +71,8 @@ class ArticleRepository @Inject constructor(
 
     suspend fun getNextPendingArticle(): Article? = articleDao.getNextPendingArticle()
 
+    suspend fun getAllPendingArticles(): List<Article> = articleDao.getAllPendingArticles()
+
     suspend fun deleteArticle(id: Long) {
         articleDao.deleteById(id)
     }

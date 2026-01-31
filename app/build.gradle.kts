@@ -112,6 +112,7 @@ dependencies {
     // Media
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-session:1.5.1")
 
     // DataStore
     implementation("androidx.datastore:datastore-preferences:1.1.2")

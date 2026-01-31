@@ -27,11 +27,18 @@ data class ScriptSegment(
     val emotion: Emotion
 )
 
+// 英語→読み仮名の変換ペア
+data class Pronunciation(
+    val word: String,    // 元の英語: "CLAUDE"
+    val reading: String  // 読み仮名: "クロード"
+)
+
 data class ScriptGenerationResult(
     val title: String,
     val summary: String,
     val script: String,  // 後方互換用（全テキスト結合）
     val segments: List<ScriptSegment>,
+    val pronunciations: List<Pronunciation>,  // 英語読み仮名リスト
     val inputTokens: Int,
     val outputTokens: Int,
     val estimatedCostUsd: Double
@@ -55,6 +62,14 @@ class GeminiService @Inject constructor() {
                         )
                     )
                 )
+            ),
+            "pronunciations" to Schema.array(
+                Schema.obj(
+                    mapOf(
+                        "word" to Schema.string("英語の単語・略語（大文字表記）"),
+                        "reading" to Schema.string("日本語の読み仮名（カタカナ）")
+                    )
+                )
             )
         )
     )
@@ -70,12 +85,12 @@ class GeminiService @Inject constructor() {
     }
 
     companion object {
-        // Gemini 3 Flash (preview)
-        private const val MODEL_NAME = "gemini-3-flash-preview"
+        // Gemini 3 Pro
+        private const val MODEL_NAME = "gemini-3-pro-preview"
 
-        // Gemini 3 Flash pricing (per 1M tokens) - 推定値
-        private const val INPUT_COST_PER_MILLION = 0.10
-        private const val OUTPUT_COST_PER_MILLION = 0.40
+        // Gemini 3 Pro pricing (per 1M tokens, ≤200K context)
+        private const val INPUT_COST_PER_MILLION = 2.00
+        private const val OUTPUT_COST_PER_MILLION = 12.00
     }
 
     suspend fun generateScript(
@@ -86,9 +101,9 @@ class GeminiService @Inject constructor() {
     ): ScriptGenerationResult {
 
         val compressionGuide = when (detailLevel) {
-            DetailLevel.BRIEF -> "元記事の約1/10程度の長さで、最重要ポイントのみを抽出"
-            DetailLevel.MODERATE -> "元記事の約1/5程度の長さで、主要な内容をバランスよく"
-            DetailLevel.DETAILED -> "元記事の約1/3程度の長さで、詳細な解説を含む"
+            DetailLevel.BRIEF -> "元記事の約1/5程度の長さで、要点を簡潔に"
+            DetailLevel.MODERATE -> "元記事の約1/3程度の長さで、主要な内容をしっかりと"
+            DetailLevel.DETAILED -> "元記事の約1/2程度の長さで、詳細な解説を含む"
         }
 
         val character = CharacterPrompts.getPromptInfo(characterName)
@@ -105,16 +120,26 @@ class GeminiService @Inject constructor() {
 - セリフ例:
 $examplePhrasesText
 
-## 指示
-- 上記キャラクターの口調・語尾を徹底して再現してください
-- $compressionGuide
-- 聞いている人が理解しやすいよう、適度に間を取る箇所には「、」を多めに入れる
-- 専門用語は簡単な言葉で補足説明を加える
+## 想定視聴者
 
-## セグメント分割のルール
+- ある程度その分野に興味・知識がある人
+- 初心者向けに過度に噛み砕くようなことはしない
+- 定量的なデータはできるだけ正確に伝える
+- その記事の本質や革新はできるだけそのまま伝える
+
+## 長さの目安
+- $compressionGuide
+- 重要な詳細を削ってまで短くしない
+
+## 話し方
+- キャラクターの口調・語尾を徹底して再現
+- 適度に間を取る箇所には「、」を入れる
+
+## セグメント分割のルール（重要）
 - 台本は複数のセグメントに分割し、各セグメントに感情を指定する
-- セグメントは「話題のまとまり」で区切る（3〜5文程度が目安）
-- 1文ごとに細かく区切らない。自然な段落単位で分ける
+- **1セグメント = 1文**（句点「。」で区切る）
+- 必ず1文ごとに新しいセグメントにする
+- 複数の文を1つのセグメントにまとめない
 
 ## 感情タイプの使い分け（重要）
 **基本原則**: neutralを全体の70〜80%使用し、他の感情は控えめに
@@ -128,6 +153,17 @@ $examplePhrasesText
 
 **NG例**: 普通の説明にexcited、単なる事実にserious
 **OK例**: 導入→neutral、本題→neutral、重要ポイント→serious、結論→neutral
+
+## 英語の読み仮名（重要）
+台本中の英語・略語は音声合成で正しく読み上げられるよう、**別途**読み仮名リストを作成してください。
+- 台本中に出現するすべての英語・略語をリストアップ
+- wordには元の表記（大文字）、readingにはカタカナ読みを指定
+- 例: {"word": "CLAUDE", "reading": "クロード"}, {"word": "API", "reading": "エーピーアイ"}
+- 一般的な英単語も含める（例: AI→エーアイ、iOS→アイオーエス）
+
+**重要**: 台本のテキスト(segments)には英語をそのまま書いてください。
+「TAM（タム）」のようにカッコで読み仮名を併記しないでください。
+読み仮名はpronunciationsリストにのみ記載します。
 
 ## 記事URL
 $articleUrl
@@ -154,6 +190,10 @@ $articleContent
         parsed.segments.forEachIndexed { index, segment ->
             Timber.d("  Segment $index [${segment.emotion}]: ${segment.text.take(50)}...")
         }
+        Timber.d("Generated pronunciations: ${parsed.pronunciations.size}")
+        parsed.pronunciations.forEach { p ->
+            Timber.d("  ${p.word} -> ${p.reading}")
+        }
 
         val fullScript = parsed.segments.joinToString("\n") { it.text }
 
@@ -162,6 +202,7 @@ $articleContent
             summary = parsed.summary,
             script = fullScript,
             segments = parsed.segments,
+            pronunciations = parsed.pronunciations,
             inputTokens = inputTokens,
             outputTokens = outputTokens,
             estimatedCostUsd = estimatedCost
@@ -216,10 +257,21 @@ $articleContent
             }
         }
 
+        // Parse pronunciations array
+        val pronunciations = mutableListOf<Pronunciation>()
+        val pronunciationPattern = Regex("""\{\s*"word"\s*:\s*"([^"]+)"\s*,\s*"reading"\s*:\s*"([^"]+)"\s*\}""")
+        pronunciationPattern.findAll(cleanJson).forEach { match ->
+            pronunciations.add(Pronunciation(
+                word = match.groupValues[1],
+                reading = match.groupValues[2]
+            ))
+        }
+
         return ParsedScript(
             title = titleMatch?.groupValues?.get(1)?.unescapeJson() ?: "タイトルなし",
             summary = summaryMatch?.groupValues?.get(1)?.unescapeJson() ?: "",
-            segments = segments
+            segments = segments,
+            pronunciations = pronunciations
         )
     }
 
@@ -233,6 +285,7 @@ $articleContent
     private data class ParsedScript(
         val title: String,
         val summary: String,
-        val segments: List<ScriptSegment>
+        val segments: List<ScriptSegment>,
+        val pronunciations: List<Pronunciation>
     )
 }

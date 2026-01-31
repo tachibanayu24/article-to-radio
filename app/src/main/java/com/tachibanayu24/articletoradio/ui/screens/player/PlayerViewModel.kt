@@ -1,15 +1,21 @@
 package com.tachibanayu24.articletoradio.ui.screens.player
 
+import android.content.ComponentName
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import com.tachibanayu24.articletoradio.data.entity.Article
 import com.tachibanayu24.articletoradio.data.getPlaybackSpeed
 import com.tachibanayu24.articletoradio.data.repository.ArticleRepository
 import com.tachibanayu24.articletoradio.data.savePlaybackSpeed
+import com.tachibanayu24.articletoradio.service.PlaybackService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +27,7 @@ import java.io.File
 import javax.inject.Inject
 
 data class EmotionSegment(
+    val text: String,
     val emotion: String,
     val startMs: Long,
     val endMs: Long
@@ -33,6 +40,7 @@ data class PlayerUiState(
     val duration: Long = 0,
     val playbackSpeed: Float = 1.0f,
     val currentEmotion: String = "NEUTRAL",
+    val currentSegmentIndex: Int = -1,
     val emotionSegments: List<EmotionSegment> = emptyList()
 )
 
@@ -45,8 +53,12 @@ class PlayerViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
-    private var exoPlayer: ExoPlayer? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
     private var currentArticleId: Long = 0
+    private var pendingAudioPath: String? = null
+    private var pendingPosition: Long = 0
+    private var pendingSpeed: Float = 1.0f
 
     fun loadArticle(articleId: Long) {
         currentArticleId = articleId
@@ -60,23 +72,99 @@ class PlayerViewModel @Inject constructor(
                 emotionSegments = segments
             )
             article?.audioFilePath?.let { path ->
-                initializePlayer(path, article.playbackPosition, savedSpeed)
+                pendingAudioPath = path
+                pendingPosition = article.playbackPosition
+                pendingSpeed = savedSpeed
+                initializeMediaController()
             }
         }
+    }
+
+    private fun initializeMediaController() {
+        if (controllerFuture != null) return
+
+        val sessionToken = SessionToken(
+            context,
+            ComponentName(context, PlaybackService::class.java)
+        )
+
+        controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
+        controllerFuture?.addListener({
+            mediaController = controllerFuture?.get()
+            mediaController?.let { controller ->
+                setupPlayer(controller)
+            }
+        }, MoreExecutors.directExecutor())
+    }
+
+    private fun setupPlayer(controller: MediaController) {
+        val path = pendingAudioPath ?: return
+        val file = File(path)
+        if (!file.exists()) return
+
+        val article = _uiState.value.article
+
+        // メディアアイテムにメタデータを設定
+        val mediaItem = MediaItem.Builder()
+            .setUri(file.toURI().toString())
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(article?.title ?: "ボイボ解説")
+                    .setArtist(article?.characterId ?: "")
+                    .build()
+            )
+            .build()
+
+        controller.setMediaItem(mediaItem)
+        controller.prepare()
+
+        // 保存された再生位置から再開
+        if (pendingPosition > 0) {
+            controller.seekTo(pendingPosition)
+        }
+
+        // 再生速度を設定
+        controller.setPlaybackSpeed(pendingSpeed)
+
+        // リスナーを追加
+        controller.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    markAsListened()
+                }
+            }
+        })
     }
 
     private fun parseEmotionTimeline(json: String?): List<EmotionSegment> {
         if (json.isNullOrBlank()) return emptyList()
         return try {
             val segments = mutableListOf<EmotionSegment>()
-            // シンプルなJSON解析（[{...},{...}]形式）
-            val pattern = Regex("""\{"emotion":"(\w+)","startMs":(\d+),"endMs":(\d+)\}""")
+            // textを含むJSON解析
+            val pattern = Regex("""\{"text":"((?:[^"\\]|\\.)*)","emotion":"(\w+)","startMs":(\d+),"endMs":(\d+)\}""")
             pattern.findAll(json).forEach { match ->
+                val text = match.groupValues[1]
+                    .replace("\\n", "\n")
+                    .replace("\\\"", "\"")
+                    .replace("\\\\", "\\")
                 segments.add(EmotionSegment(
-                    emotion = match.groupValues[1],
-                    startMs = match.groupValues[2].toLong(),
-                    endMs = match.groupValues[3].toLong()
+                    text = text,
+                    emotion = match.groupValues[2],
+                    startMs = match.groupValues[3].toLong(),
+                    endMs = match.groupValues[4].toLong()
                 ))
+            }
+            // 後方互換: textなしの古い形式もサポート
+            if (segments.isEmpty()) {
+                val oldPattern = Regex("""\{"emotion":"(\w+)","startMs":(\d+),"endMs":(\d+)\}""")
+                oldPattern.findAll(json).forEach { match ->
+                    segments.add(EmotionSegment(
+                        text = "",
+                        emotion = match.groupValues[1],
+                        startMs = match.groupValues[2].toLong(),
+                        endMs = match.groupValues[3].toLong()
+                    ))
+                }
             }
             segments
         } catch (e: Exception) {
@@ -84,37 +172,8 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    private fun initializePlayer(audioPath: String, savedPosition: Long, speed: Float) {
-        if (exoPlayer != null) return
-
-        exoPlayer = ExoPlayer.Builder(context).build().apply {
-            val file = File(audioPath)
-            if (file.exists()) {
-                setMediaItem(MediaItem.fromUri(file.toURI().toString()))
-                prepare()
-
-                // 保存された再生位置から再開
-                if (savedPosition > 0) {
-                    seekTo(savedPosition)
-                }
-
-                // 再生速度を設定
-                setPlaybackSpeed(speed)
-
-                // 再生完了時のリスナー
-                addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_ENDED) {
-                            markAsListened()
-                        }
-                    }
-                })
-            }
-        }
-    }
-
     fun setPlaybackSpeed(speed: Float) {
-        exoPlayer?.setPlaybackSpeed(speed)
+        mediaController?.setPlaybackSpeed(speed)
         _uiState.value = _uiState.value.copy(playbackSpeed = speed)
         viewModelScope.launch {
             context.savePlaybackSpeed(speed)
@@ -122,48 +181,59 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun playPause() {
-        exoPlayer?.let { player ->
-            if (player.isPlaying) {
-                player.pause()
+        mediaController?.let { controller ->
+            if (controller.isPlaying) {
+                controller.pause()
                 savePlaybackPosition()
                 _uiState.value = _uiState.value.copy(isPlaying = false)
             } else {
-                player.play()
+                controller.play()
                 _uiState.value = _uiState.value.copy(isPlaying = true)
             }
         }
     }
 
     fun seekTo(position: Long) {
-        exoPlayer?.seekTo(position)
+        mediaController?.seekTo(position)
+    }
+
+    fun seekRelative(deltaMs: Long) {
+        mediaController?.let { controller ->
+            val newPosition = (controller.currentPosition + deltaMs).coerceIn(0, controller.duration)
+            controller.seekTo(newPosition)
+        }
     }
 
     fun updatePosition() {
-        exoPlayer?.let { player ->
-            val position = player.currentPosition
-            val duration = player.duration.coerceAtLeast(0)
-            val currentEmotion = getCurrentEmotion(position)
+        mediaController?.let { controller ->
+            val position = controller.currentPosition
+            val duration = controller.duration.coerceAtLeast(0)
+            val (currentEmotion, segmentIndex) = getCurrentEmotionAndIndex(position)
             _uiState.value = _uiState.value.copy(
                 currentPosition = position,
                 duration = duration,
-                isPlaying = player.isPlaying,
-                currentEmotion = currentEmotion
+                isPlaying = controller.isPlaying,
+                currentEmotion = currentEmotion,
+                currentSegmentIndex = segmentIndex
             )
         }
     }
 
-    private fun getCurrentEmotion(positionMs: Long): String {
+    private fun getCurrentEmotionAndIndex(positionMs: Long): Pair<String, Int> {
         val segments = _uiState.value.emotionSegments
-        if (segments.isEmpty()) return "NEUTRAL"
+        if (segments.isEmpty()) return "NEUTRAL" to -1
 
-        // 現在位置に該当するセグメントを探す
-        val segment = segments.find { positionMs >= it.startMs && positionMs < it.endMs }
-        return segment?.emotion ?: segments.lastOrNull()?.emotion ?: "NEUTRAL"
+        val index = segments.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }
+        return if (index >= 0) {
+            segments[index].emotion to index
+        } else {
+            (segments.lastOrNull()?.emotion ?: "NEUTRAL") to segments.lastIndex
+        }
     }
 
     private fun savePlaybackPosition() {
-        val position = exoPlayer?.currentPosition ?: return
-        val duration = exoPlayer?.duration?.coerceAtLeast(0) ?: return
+        val position = mediaController?.currentPosition ?: return
+        val duration = mediaController?.duration?.coerceAtLeast(0) ?: return
 
         viewModelScope.launch {
             articleRepository.updatePlaybackState(currentArticleId, position, duration)
@@ -173,7 +243,7 @@ class PlayerViewModel @Inject constructor(
     private fun markAsListened() {
         viewModelScope.launch {
             // 再生位置を最後に設定してから聴き終わりマーク
-            val duration = exoPlayer?.duration?.coerceAtLeast(0) ?: 0
+            val duration = mediaController?.duration?.coerceAtLeast(0) ?: 0
             articleRepository.updatePlaybackState(currentArticleId, duration, duration)
             articleRepository.markAsListened(currentArticleId)
         }
@@ -183,7 +253,9 @@ class PlayerViewModel @Inject constructor(
         super.onCleared()
         // 画面を離れる時に再生位置を保存
         savePlaybackPosition()
-        exoPlayer?.release()
-        exoPlayer = null
+        // コントローラーをリリース（サービスは継続）
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        mediaController = null
     }
 }

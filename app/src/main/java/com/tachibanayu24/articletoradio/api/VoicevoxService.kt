@@ -97,6 +97,7 @@ data class EmotionParams(
 
 // セグメントのタイムライン情報
 data class SegmentTimeline(
+    val text: String,
     val emotion: Emotion,
     val startMs: Long,
     val endMs: Long
@@ -202,12 +203,18 @@ class VoicevoxService @Inject constructor() {
     }
 
     // セグメントリストを合成してWAVを結合（タイムライン情報付き）
-    suspend fun synthesizeSegmentsWithTimeline(segments: List<ScriptSegment>): SynthesisResult {
+    suspend fun synthesizeSegmentsWithTimeline(
+        segments: List<ScriptSegment>,
+        pronunciations: List<Pronunciation> = emptyList()
+    ): SynthesisResult {
         if (segments.isEmpty()) {
             throw Exception("No segments to synthesize")
         }
 
         Timber.d("Synthesizing ${segments.size} segments with emotion parameters")
+        if (pronunciations.isNotEmpty()) {
+            Timber.d("Applying ${pronunciations.size} pronunciation rules")
+        }
 
         val audioChunks = mutableListOf<ByteArray>()
         val timeline = mutableListOf<SegmentTimeline>()
@@ -217,10 +224,18 @@ class VoicevoxService @Inject constructor() {
             val params = EMOTION_PARAMS[segment.emotion] ?: EMOTION_PARAMS[Emotion.NEUTRAL]!!
             Timber.d("  Segment $index [${segment.emotion}]: speed=${params.speedScale}, pitch=${params.pitchScale}, intonation=${params.intonationScale}")
 
-            val audioData = synthesizeWithParams(segment.text, params)
+            // 発音辞書を適用（音声合成用）
+            val textForSynthesis = applyPronunciations(segment.text, pronunciations)
+            if (textForSynthesis != segment.text) {
+                Timber.d("  Applied pronunciations: ${segment.text.take(30)} -> ${textForSynthesis.take(30)}")
+            }
+
+            val audioData = synthesizeWithParams(textForSynthesis, params)
             val durationMs = calculateWavDurationMs(audioData)
 
+            // タイムラインには元のテキストを保持（画面表示用）
             timeline.add(SegmentTimeline(
+                text = segment.text,
                 emotion = segment.emotion,
                 startMs = currentTimeMs,
                 endMs = currentTimeMs + durationMs
@@ -236,6 +251,18 @@ class VoicevoxService @Inject constructor() {
             audioData = combineWavFiles(audioChunks),
             timeline = timeline
         )
+    }
+
+    // 発音辞書をテキストに適用（大文字小文字を区別しない）
+    private fun applyPronunciations(text: String, pronunciations: List<Pronunciation>): String {
+        if (pronunciations.isEmpty()) return text
+
+        var result = text
+        pronunciations.forEach { p ->
+            // 大文字小文字を区別しない置換
+            result = result.replace(Regex("(?i)${Regex.escape(p.word)}"), p.reading)
+        }
+        return result
     }
 
     // 後方互換用：タイムラインなしでByteArrayのみ返す

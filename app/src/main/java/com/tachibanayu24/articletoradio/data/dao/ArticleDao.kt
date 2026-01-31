@@ -19,6 +19,9 @@ interface ArticleDao {
     @Query("SELECT * FROM articles WHERE status = :status ORDER BY createdAt ASC LIMIT 1")
     suspend fun getNextPendingArticle(status: ProcessingStatus = ProcessingStatus.PENDING): Article?
 
+    @Query("SELECT * FROM articles WHERE status = :status ORDER BY createdAt ASC")
+    suspend fun getAllPendingArticles(status: ProcessingStatus = ProcessingStatus.PENDING): List<Article>
+
     @Query("SELECT * FROM articles WHERE id = :id")
     suspend fun getArticleById(id: Long): Article?
 

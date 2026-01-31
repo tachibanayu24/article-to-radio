@@ -20,12 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.background
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.HourglassEmpty
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
@@ -46,10 +46,13 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -60,8 +63,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,11 +98,22 @@ fun HomeScreen(
     var showAddSheet by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState()
     var articleToDelete by remember { mutableStateOf<Article?>(null) }
+    val clipboardManager = LocalClipboardManager.current
 
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
             viewModel.updateUrl(sharedUrl)
             showAddSheet = true
+        }
+    }
+
+    // BottomSheetが開いた時にクリップボードからURLをペースト
+    LaunchedEffect(showAddSheet) {
+        if (showAddSheet && uiState.url.isBlank()) {
+            val clipboardText = clipboardManager.getText()?.text
+            if (clipboardText != null && clipboardText.startsWith("http")) {
+                viewModel.updateUrl(clipboardText)
+            }
         }
     }
 
@@ -110,7 +128,7 @@ fun HomeScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Article to Radio") },
+                title = { Text("ボイボ解説") },
                 actions = {
                     if (pendingCount > 0) {
                         BadgedBox(
@@ -163,15 +181,45 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(articles, key = { it.id }) { article ->
-                    ArticleCard(
-                        article = article,
-                        onClick = {
-                            if (article.status == ProcessingStatus.COMPLETED) {
-                                onNavigateToPlayer(article.id)
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { dismissValue ->
+                            if (dismissValue == SwipeToDismissBoxValue.EndToStart) {
+                                articleToDelete = article
+                            }
+                            false // ダイアログで確認するので自動で消さない
+                        }
+                    )
+
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        backgroundContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .background(MaterialTheme.colorScheme.errorContainer)
+                                    .padding(horizontal = 20.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "削除",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
                             }
                         },
-                        onDelete = { articleToDelete = article }
-                    )
+                        enableDismissFromStartToEnd = false,
+                        enableDismissFromEndToStart = true
+                    ) {
+                        ArticleCard(
+                            article = article,
+                            onClick = {
+                                if (article.status == ProcessingStatus.COMPLETED) {
+                                    onNavigateToPlayer(article.id)
+                                }
+                            }
+                        )
+                    }
                 }
                 item { Spacer(modifier = Modifier.height(80.dp)) } // FAB用のスペース
             }
@@ -223,8 +271,7 @@ fun HomeScreen(
 @Composable
 private fun ArticleCard(
     article: Article,
-    onClick: () -> Unit,
-    onDelete: () -> Unit
+    onClick: () -> Unit
 ) {
     val context = LocalContext.current
     val characterImage = remember(article.characterId) {
@@ -234,27 +281,40 @@ private fun ArticleCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .height(150.dp)
             .clickable(enabled = article.status == ProcessingStatus.COMPLETED) { onClick() }
     ) {
-        Box {
-            // 背景キャラクター画像（上部をクロップして顔を表示）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(MaterialTheme.shapes.medium)
+        ) {
+            // 背景キャラクター画像（バストアップ部分のみ表示、カードサイズに影響せずズーム）
             characterImage?.let { bitmap ->
                 Image(
                     bitmap = bitmap,
                     contentDescription = null,
                     modifier = Modifier
-                        .height(120.dp)
-                        .align(Alignment.TopEnd)
-                        .offset(x = 20.dp, y = (-20).dp)
-                        .alpha(0.15f),
+                        .matchParentSize()
+                        .graphicsLayer {
+                            scaleX = 2.5f
+                            scaleY = 2.5f
+                            transformOrigin = TransformOrigin(1f, 0f)
+                            translationX = 1000f
+                        }
+                        .alpha(0.22f),
                     contentScale = ContentScale.FillHeight,
                     alignment = Alignment.TopCenter
                 )
             }
 
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp)
+            ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     StatusIcon(
@@ -265,80 +325,66 @@ private fun ArticleCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = article.title ?: article.url,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
                         if (article.summary != null) {
                             Text(
                                 text = article.summary,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Spacer(modifier = Modifier.height(6.dp))
                         }
-                        Row {
-                            if (article.publishedAt != null) {
-                                Text(
-                                    text = "公開: ${article.publishedAt}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = " / ",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        // 詳細度 + メタ情報
+                        val detailLevelText = when (article.detailLevel) {
+                            DetailLevel.BRIEF -> "ざっくり"
+                            DetailLevel.MODERATE -> "ほどほど"
+                            DetailLevel.DETAILED -> "くわしく"
+                        }
+                        Text(
+                            text = buildString {
+                                append(detailLevelText)
+                                append("  |  作成 ${formatDate(article.createdAt)}")
+                                if (article.publishedAt != null) {
+                                    append("  |  公開 ${article.publishedAt}")
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        if (article.estimatedCostUsd != null) {
                             Text(
-                                text = "生成: ${formatDate(article.createdAt)}",
+                                text = "API: $${String.format("%.4f", article.estimatedCostUsd)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.tertiary
                             )
-                            if (article.estimatedCostUsd != null) {
-                                Text(
-                                    text = " / ",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "$${String.format("%.4f", article.estimatedCostUsd)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.tertiary
-                                )
-                            }
                         }
                     }
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = "削除",
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    if (article.status == ProcessingStatus.COMPLETED) {
-                        Icon(
-                            Icons.Default.PlayArrow,
-                            contentDescription = "再生",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
                 }
+            }
 
-                // 再生進捗バー（部分的に聴いた場合のみ表示）
-                if (article.status == ProcessingStatus.COMPLETED && article.playbackProgress > 0f) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { article.playbackProgress },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = if (article.isListened) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        }
-                    )
-                }
+            // 再生進捗バー（カード底辺に配置）
+            if (article.status == ProcessingStatus.COMPLETED && article.playbackProgress > 0f) {
+                LinearProgressIndicator(
+                    progress = { article.playbackProgress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .align(Alignment.BottomCenter),
+                    color = if (article.isListened) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                )
             }
         }
     }
@@ -526,13 +572,21 @@ private fun CharacterChip(
         label = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 image?.let { bitmap ->
-                    Image(
-                        bitmap = bitmap,
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.TopCenter
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(MaterialTheme.shapes.small)
+                    ) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .height(80.dp)
+                                .offset(y = (-4).dp),
+                            contentScale = ContentScale.FillHeight,
+                            alignment = Alignment.TopCenter
+                        )
+                    }
                     Spacer(modifier = Modifier.width(4.dp))
                 }
                 Text(displayName)
