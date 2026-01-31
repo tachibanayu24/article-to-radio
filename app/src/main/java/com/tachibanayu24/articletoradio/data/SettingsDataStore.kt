@@ -15,6 +15,7 @@ val Context.settingsDataStore by preferencesDataStore(name = "settings")
 
 object SettingsKeys {
     val SELECTED_SPEAKER = stringPreferencesKey("selected_speaker")
+    val SELECTED_CHARACTER = stringPreferencesKey("selected_character") // キャラクターID
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
 }

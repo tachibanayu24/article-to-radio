@@ -11,6 +11,7 @@ data class Article(
     val title: String? = null,
     val summary: String? = null,
     val detailLevel: DetailLevel,
+    val characterId: String = "zundamon", // キャラクターID
     val status: ProcessingStatus = ProcessingStatus.PENDING,
     val audioFilePath: String? = null,
     val errorMessage: String? = null,
@@ -18,6 +19,7 @@ data class Article(
     val completedAt: Long? = null,
     val publishedAt: String? = null,      // 記事の公開日
     val estimatedCostUsd: Double? = null, // Gemini API推定費用（USD）
+    val emotionTimeline: String? = null,  // 感情タイムライン（JSON: [{emotion, startMs, endMs}]）
     // 視聴状態
     val playbackPosition: Long = 0,      // 再生位置（ミリ秒）
     val duration: Long = 0,               // 音声の長さ（ミリ秒）

@@ -8,7 +8,6 @@ import com.tachibanayu24.articletoradio.api.ArticleFetcher
 import com.tachibanayu24.articletoradio.api.GeminiService
 import com.tachibanayu24.articletoradio.api.VoicevoxService
 import com.tachibanayu24.articletoradio.data.entity.ProcessingStatus
-import com.tachibanayu24.articletoradio.data.getSelectedSpeaker
 import com.tachibanayu24.articletoradio.data.repository.ArticleRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -32,17 +31,15 @@ class ArticleProcessingWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         Timber.d("ArticleProcessingWorker started")
 
-        // Load speaker preference
-        val speaker = context.getSelectedSpeaker()
-
-        // Configure VOICEVOX with speaker preference
-        voicevoxService.setSpeaker(speaker)
-
         // Process pending articles
         while (true) {
             val article = articleRepository.getNextPendingArticle() ?: break
 
-            Timber.d("Processing article: ${article.id} - ${article.url}")
+            // 記事ごとのキャラクター設定を使用
+            val speakerName = VoicevoxService.getVoicevoxNameFromCharacterId(article.characterId)
+            voicevoxService.setSpeaker(speakerName)
+
+            Timber.d("Processing article: ${article.id} - ${article.url} (character: ${article.characterId})")
 
             try {
                 // Step 1: Fetch article content
@@ -52,12 +49,12 @@ class ArticleProcessingWorker @AssistedInject constructor(
 
                 // Step 2: Generate script using Gemini
                 articleRepository.updateStatus(article.id, ProcessingStatus.GENERATING_SCRIPT)
-                Timber.d("Generating script with Gemini (character: $speaker)...")
+                Timber.d("Generating script with Gemini (character: $speakerName)...")
                 val scriptResult = geminiService.generateScript(
                     articleContent = articleContent.content,
                     articleUrl = article.url,
                     detailLevel = article.detailLevel,
-                    characterName = speaker
+                    characterName = speakerName
                 )
 
                 Timber.d("Script generated - Cost: $${String.format("%.6f", scriptResult.estimatedCostUsd)}")
@@ -65,11 +62,22 @@ class ArticleProcessingWorker @AssistedInject constructor(
                 // Step 3: Synthesize audio using VOICEVOX
                 articleRepository.updateStatus(article.id, ProcessingStatus.SYNTHESIZING_AUDIO)
                 Timber.d("Synthesizing audio with VOICEVOX (${scriptResult.segments.size} segments)...")
-                val audioData = if (scriptResult.segments.isNotEmpty()) {
-                    voicevoxService.synthesizeSegments(scriptResult.segments)
+
+                val (audioData, emotionTimeline) = if (scriptResult.segments.isNotEmpty()) {
+                    val result = voicevoxService.synthesizeSegmentsWithTimeline(scriptResult.segments)
+                    result.audioData to result.timeline
                 } else {
-                    voicevoxService.synthesize(scriptResult.script)
+                    voicevoxService.synthesize(scriptResult.script) to emptyList()
                 }
+
+                // タイムラインをJSON文字列に変換
+                val timelineJson = if (emotionTimeline.isNotEmpty()) {
+                    emotionTimeline.joinToString(",", "[", "]") { segment ->
+                        """{"emotion":"${segment.emotion.name}","startMs":${segment.startMs},"endMs":${segment.endMs}}"""
+                    }
+                } else null
+
+                Timber.d("Timeline: $timelineJson")
 
                 // Step 4: Save audio file
                 val audioFile = File(context.filesDir, "audio_${article.id}.wav")
@@ -83,7 +91,8 @@ class ArticleProcessingWorker @AssistedInject constructor(
                     summary = scriptResult.summary,
                     audioFilePath = audioFile.absolutePath,
                     publishedAt = articleContent.publishedAt,
-                    estimatedCostUsd = scriptResult.estimatedCostUsd
+                    estimatedCostUsd = scriptResult.estimatedCostUsd,
+                    emotionTimeline = timelineJson
                 )
 
                 Timber.d("Article processed successfully: ${article.id}")

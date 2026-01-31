@@ -47,8 +47,7 @@ private val speakers = listOf(
     "ずんだもん",
     "四国めたん",
     "春日部つむぎ",
-    "雨晴はう",
-    "波音リツ"
+    "雨晴はう"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

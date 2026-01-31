@@ -20,12 +20,20 @@ import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
 
+data class EmotionSegment(
+    val emotion: String,
+    val startMs: Long,
+    val endMs: Long
+)
+
 data class PlayerUiState(
     val article: Article? = null,
     val isPlaying: Boolean = false,
     val currentPosition: Long = 0,
     val duration: Long = 0,
-    val playbackSpeed: Float = 1.0f
+    val playbackSpeed: Float = 1.0f,
+    val currentEmotion: String = "NEUTRAL",
+    val emotionSegments: List<EmotionSegment> = emptyList()
 )
 
 @HiltViewModel
@@ -45,10 +53,34 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             val article = articleRepository.getArticleById(articleId).first()
             val savedSpeed = context.getPlaybackSpeed()
-            _uiState.value = _uiState.value.copy(article = article, playbackSpeed = savedSpeed)
+            val segments = parseEmotionTimeline(article?.emotionTimeline)
+            _uiState.value = _uiState.value.copy(
+                article = article,
+                playbackSpeed = savedSpeed,
+                emotionSegments = segments
+            )
             article?.audioFilePath?.let { path ->
                 initializePlayer(path, article.playbackPosition, savedSpeed)
             }
+        }
+    }
+
+    private fun parseEmotionTimeline(json: String?): List<EmotionSegment> {
+        if (json.isNullOrBlank()) return emptyList()
+        return try {
+            val segments = mutableListOf<EmotionSegment>()
+            // シンプルなJSON解析（[{...},{...}]形式）
+            val pattern = Regex("""\{"emotion":"(\w+)","startMs":(\d+),"endMs":(\d+)\}""")
+            pattern.findAll(json).forEach { match ->
+                segments.add(EmotionSegment(
+                    emotion = match.groupValues[1],
+                    startMs = match.groupValues[2].toLong(),
+                    endMs = match.groupValues[3].toLong()
+                ))
+            }
+            segments
+        } catch (e: Exception) {
+            emptyList()
         }
     }
 
@@ -110,12 +142,23 @@ class PlayerViewModel @Inject constructor(
         exoPlayer?.let { player ->
             val position = player.currentPosition
             val duration = player.duration.coerceAtLeast(0)
+            val currentEmotion = getCurrentEmotion(position)
             _uiState.value = _uiState.value.copy(
                 currentPosition = position,
                 duration = duration,
-                isPlaying = player.isPlaying
+                isPlaying = player.isPlaying,
+                currentEmotion = currentEmotion
             )
         }
+    }
+
+    private fun getCurrentEmotion(positionMs: Long): String {
+        val segments = _uiState.value.emotionSegments
+        if (segments.isEmpty()) return "NEUTRAL"
+
+        // 現在位置に該当するセグメントを探す
+        val segment = segments.find { positionMs >= it.startMs && positionMs < it.endMs }
+        return segment?.emotion ?: segments.lastOrNull()?.emotion ?: "NEUTRAL"
     }
 
     private fun savePlaybackPosition() {

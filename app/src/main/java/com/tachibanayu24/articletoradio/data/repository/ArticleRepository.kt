@@ -25,10 +25,11 @@ class ArticleRepository @Inject constructor(
         )
     )
 
-    suspend fun createArticle(url: String, detailLevel: DetailLevel): Long {
+    suspend fun createArticle(url: String, detailLevel: DetailLevel, characterId: String = "zundamon"): Long {
         val article = Article(
             url = url,
-            detailLevel = detailLevel
+            detailLevel = detailLevel,
+            characterId = characterId
         )
         return articleDao.insert(article)
     }
@@ -50,7 +51,8 @@ class ArticleRepository @Inject constructor(
         summary: String,
         audioFilePath: String,
         publishedAt: String? = null,
-        estimatedCostUsd: Double? = null
+        estimatedCostUsd: Double? = null,
+        emotionTimeline: String? = null
     ) {
         val article = articleDao.getArticleById(id) ?: return
         articleDao.update(
@@ -60,6 +62,7 @@ class ArticleRepository @Inject constructor(
                 audioFilePath = audioFilePath,
                 publishedAt = publishedAt,
                 estimatedCostUsd = estimatedCostUsd,
+                emotionTimeline = emotionTimeline,
                 status = ProcessingStatus.COMPLETED,
                 completedAt = System.currentTimeMillis()
             )

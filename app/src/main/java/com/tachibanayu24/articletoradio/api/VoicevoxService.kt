@@ -77,18 +77,6 @@ object CharacterPrompts {
                 "あの、残念なお知らせです...",
                 "よかったです〜"
             )
-        ),
-        "波音リツ" to CharacterPromptInfo(
-            name = "波音リツ",
-            description = "クールでボーイッシュな雰囲気。さっぱりした性格で、頼れるお姉さん的存在。",
-            speechStyle = "「〜だな」「〜だぜ」「〜かな」などボーイッシュな口調。サバサバした話し方。",
-            examplePhrases = listOf(
-                "よし、この記事を解説していくぜ",
-                "へぇ、これは面白いな",
-                "ここがポイントだ、覚えておけ",
-                "まぁ、仕方ないな...",
-                "やったな！いい結果だ"
-            )
         )
     )
 
@@ -105,6 +93,19 @@ data class EmotionParams(
     val pitchScale: Float = 0.0f,
     val intonationScale: Float = 1.0f,
     val volumeScale: Float = 1.0f
+)
+
+// セグメントのタイムライン情報
+data class SegmentTimeline(
+    val emotion: Emotion,
+    val startMs: Long,
+    val endMs: Long
+)
+
+// 合成結果（音声データ + タイムライン）
+data class SynthesisResult(
+    val audioData: ByteArray,
+    val timeline: List<SegmentTimeline>
 )
 
 @Singleton
@@ -135,9 +136,20 @@ class VoicevoxService @Inject constructor() {
             Speaker(36, "四国めたん", "ささやき"),
             Speaker(37, "四国めたん", "ヒソヒソ"),
             Speaker(8, "春日部つむぎ", "ノーマル"),
-            Speaker(10, "雨晴はう", "ノーマル"),
-            Speaker(9, "波音リツ", "ノーマル")
+            Speaker(10, "雨晴はう", "ノーマル")
         )
+
+        // キャラクターIDからVOICEVOX名へのマッピング
+        private val CHARACTER_ID_TO_NAME = mapOf(
+            "zundamon" to "ずんだもん",
+            "metan" to "四国めたん",
+            "tsumugi" to "春日部つむぎ",
+            "hau" to "雨晴はう"
+        )
+
+        fun getVoicevoxNameFromCharacterId(characterId: String): String {
+            return CHARACTER_ID_TO_NAME[characterId] ?: "ずんだもん"
+        }
 
         // 感情ごとのパラメータマッピング
         val EMOTION_PARAMS = mapOf(
@@ -189,8 +201,8 @@ class VoicevoxService @Inject constructor() {
         Timber.d("VOICEVOX speaker set: $speakerName (id=$selectedSpeakerId)")
     }
 
-    // セグメントリストを合成してWAVを結合
-    suspend fun synthesizeSegments(segments: List<ScriptSegment>): ByteArray {
+    // セグメントリストを合成してWAVを結合（タイムライン情報付き）
+    suspend fun synthesizeSegmentsWithTimeline(segments: List<ScriptSegment>): SynthesisResult {
         if (segments.isEmpty()) {
             throw Exception("No segments to synthesize")
         }
@@ -198,16 +210,58 @@ class VoicevoxService @Inject constructor() {
         Timber.d("Synthesizing ${segments.size} segments with emotion parameters")
 
         val audioChunks = mutableListOf<ByteArray>()
+        val timeline = mutableListOf<SegmentTimeline>()
+        var currentTimeMs = 0L
 
         segments.forEachIndexed { index, segment ->
             val params = EMOTION_PARAMS[segment.emotion] ?: EMOTION_PARAMS[Emotion.NEUTRAL]!!
             Timber.d("  Segment $index [${segment.emotion}]: speed=${params.speedScale}, pitch=${params.pitchScale}, intonation=${params.intonationScale}")
 
             val audioData = synthesizeWithParams(segment.text, params)
+            val durationMs = calculateWavDurationMs(audioData)
+
+            timeline.add(SegmentTimeline(
+                emotion = segment.emotion,
+                startMs = currentTimeMs,
+                endMs = currentTimeMs + durationMs
+            ))
+
+            Timber.d("  Segment $index duration: ${durationMs}ms (${currentTimeMs}ms - ${currentTimeMs + durationMs}ms)")
+            currentTimeMs += durationMs
+
             audioChunks.add(audioData)
         }
 
-        return combineWavFiles(audioChunks)
+        return SynthesisResult(
+            audioData = combineWavFiles(audioChunks),
+            timeline = timeline
+        )
+    }
+
+    // 後方互換用：タイムラインなしでByteArrayのみ返す
+    suspend fun synthesizeSegments(segments: List<ScriptSegment>): ByteArray {
+        return synthesizeSegmentsWithTimeline(segments).audioData
+    }
+
+    // WAVファイルの長さをミリ秒で計算
+    private fun calculateWavDurationMs(wavData: ByteArray): Long {
+        if (wavData.size < 44) return 0
+
+        val buffer = ByteBuffer.wrap(wavData).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.position(22)
+        val numChannels = buffer.short.toInt()
+        val sampleRate = buffer.int
+        buffer.position(34)
+        val bitsPerSample = buffer.short.toInt()
+
+        val dataSize = wavData.size - 44
+        val bytesPerSample = numChannels * bitsPerSample / 8
+
+        return if (bytesPerSample > 0 && sampleRate > 0) {
+            (dataSize * 1000L) / (sampleRate * bytesPerSample)
+        } else {
+            0
+        }
     }
 
     // 後方互換用：単一テキストを合成
