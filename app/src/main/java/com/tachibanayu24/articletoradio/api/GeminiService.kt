@@ -101,9 +101,9 @@ class GeminiService @Inject constructor() {
     ): ScriptGenerationResult {
 
         val compressionGuide = when (detailLevel) {
-            DetailLevel.BRIEF -> "元記事の約1/5程度の長さで、要点を簡潔に"
-            DetailLevel.MODERATE -> "元記事の約1/3程度の長さで、主要な内容をしっかりと"
-            DetailLevel.DETAILED -> "元記事の約1/2程度の長さで、詳細な解説を含む"
+            DetailLevel.BRIEF -> "記事の核心部分（結論・最重要ポイント）を解説。補足や具体例は最小限に"
+            DetailLevel.MODERATE -> "記事の主要ポイントをすべて解説。重要な具体例や根拠も含める"
+            DetailLevel.DETAILED -> "記事のほぼ全内容を解説。背景説明や考察、補足情報も加えて丁寧に"
         }
 
         val character = CharacterPrompts.getPromptInfo(characterName)
@@ -127,9 +127,10 @@ $examplePhrasesText
 - 定量的なデータはできるだけ正確に伝える
 - その記事の本質や革新はできるだけそのまま伝える
 
-## 長さの目安
-- $compressionGuide
-- 重要な詳細を削ってまで短くしない
+## 情報の網羅率（重要）
+- **$compressionGuide**
+- 数字、固有名詞、技術的な詳細は省略しない
+- 論理の流れ（前提→主張→根拠→結論）を維持する
 
 ## 話し方
 - キャラクターの口調・語尾を徹底して再現

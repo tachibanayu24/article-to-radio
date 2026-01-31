@@ -36,21 +36,23 @@ class ArticleProcessingWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         Timber.d("ArticleProcessingWorker started")
 
-        // 全ての保留中の記事を取得して並列処理
-        val pendingArticles = articleRepository.getAllPendingArticles()
-        if (pendingArticles.isEmpty()) {
-            Timber.d("No pending articles")
-            return Result.success()
-        }
+        // ペンディング記事がなくなるまで繰り返し処理
+        while (true) {
+            val pendingArticles = articleRepository.getAllPendingArticles()
+            if (pendingArticles.isEmpty()) {
+                Timber.d("No more pending articles")
+                break
+            }
 
-        Timber.d("Processing ${pendingArticles.size} articles in parallel (max $MAX_PARALLEL)")
+            Timber.d("Processing ${pendingArticles.size} articles in parallel (max $MAX_PARALLEL)")
 
-        // MAX_PARALLEL件ずつ並列処理
-        pendingArticles.chunked(MAX_PARALLEL).forEach { batch ->
-            coroutineScope {
-                batch.map { article ->
-                    async { processArticle(article) }
-                }.awaitAll()
+            // MAX_PARALLEL件ずつ並列処理
+            pendingArticles.chunked(MAX_PARALLEL).forEach { batch ->
+                coroutineScope {
+                    batch.map { article ->
+                        async { processArticle(article) }
+                    }.awaitAll()
+                }
             }
         }
 

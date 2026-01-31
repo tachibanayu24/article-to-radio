@@ -29,7 +29,7 @@ class ProcessingScheduler @Inject constructor(
 
         WorkManager.getInstance(context).enqueueUniqueWork(
             ArticleProcessingWorker.WORK_NAME,
-            ExistingWorkPolicy.KEEP,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             workRequest
         )
     }
