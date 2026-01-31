@@ -1,6 +1,8 @@
 package com.tachibanayu24.articletoradio.ui.screens.home
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,38 +11,60 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.tachibanayu24.articletoradio.data.entity.Article
 import com.tachibanayu24.articletoradio.data.entity.DetailLevel
+import com.tachibanayu24.articletoradio.data.entity.ProcessingStatus
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,15 +72,21 @@ fun HomeScreen(
     sharedUrl: String? = null,
     onNavigateToHistory: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToPlayer: (Long) -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val pendingCount by viewModel.pendingCount.collectAsState()
+    val articles by viewModel.articles.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showAddSheet by remember { mutableStateOf(false) }
+    val sheetState = rememberModalBottomSheetState()
+    var articleToDelete by remember { mutableStateOf<Article?>(null) }
 
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
             viewModel.updateUrl(sharedUrl)
+            showAddSheet = true
         }
     }
 
@@ -64,6 +94,7 @@ fun HomeScreen(
         if (uiState.showSuccess) {
             snackbarHostState.showSnackbar("キューに追加しました")
             viewModel.dismissSuccess()
+            showAddSheet = false
         }
     }
 
@@ -72,15 +103,12 @@ fun HomeScreen(
             TopAppBar(
                 title = { Text("Article to Radio") },
                 actions = {
-                    IconButton(onClick = onNavigateToHistory) {
+                    if (pendingCount > 0) {
                         BadgedBox(
-                            badge = {
-                                if (pendingCount > 0) {
-                                    Badge { Text(pendingCount.toString()) }
-                                }
-                            }
+                            badge = { Badge { Text(pendingCount.toString()) } },
+                            modifier = Modifier.padding(end = 8.dp)
                         ) {
-                            Icon(Icons.Default.History, contentDescription = "履歴")
+                            Icon(Icons.Default.Sync, contentDescription = "処理中")
                         }
                     }
                     IconButton(onClick = onNavigateToSettings) {
@@ -89,83 +117,340 @@ fun HomeScreen(
                 }
             )
         },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { showAddSheet = true }) {
+                Icon(Icons.Default.Add, contentDescription = "記事を追加")
+            }
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+        if (articles.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "まだ記事がありません",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "+ ボタンから記事を追加しよう",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(articles, key = { it.id }) { article ->
+                    ArticleCard(
+                        article = article,
+                        onClick = {
+                            if (article.status == ProcessingStatus.COMPLETED) {
+                                onNavigateToPlayer(article.id)
+                            }
+                        },
+                        onDelete = { articleToDelete = article }
+                    )
+                }
+                item { Spacer(modifier = Modifier.height(80.dp)) } // FAB用のスペース
+            }
+        }
+    }
+
+    // 記事追加用のBottomSheet
+    if (showAddSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAddSheet = false },
+            sheetState = sheetState
         ) {
-            Text(
-                text = "記事のURLを入力",
-                style = MaterialTheme.typography.titleMedium
+            AddArticleSheet(
+                uiState = uiState,
+                onUrlChange = viewModel::updateUrl,
+                onDetailLevelChange = viewModel::updateDetailLevel,
+                onSubmit = viewModel::submitUrl,
+                onDismiss = { showAddSheet = false }
             )
+        }
+    }
 
-            OutlinedTextField(
-                value = uiState.url,
-                onValueChange = viewModel::updateUrl,
-                label = { Text("URL") },
-                placeholder = { Text("https://...") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                isError = uiState.errorMessage != null
-            )
+    // 削除確認ダイアログ
+    articleToDelete?.let { article ->
+        AlertDialog(
+            onDismissRequest = { articleToDelete = null },
+            title = { Text("削除の確認") },
+            text = { Text("「${article.title ?: article.url}」を削除しますか？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteArticle(article.id)
+                        articleToDelete = null
+                    }
+                ) {
+                    Text("削除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { articleToDelete = null }) {
+                    Text("キャンセル")
+                }
+            }
+        )
+    }
+}
 
-            if (uiState.errorMessage != null) {
-                Text(
-                    text = uiState.errorMessage!!,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
+@Composable
+private fun ArticleCard(
+    article: Article,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = article.status == ProcessingStatus.COMPLETED) { onClick() }
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                StatusIcon(
+                    status = article.status,
+                    isListened = article.isListened
                 )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = article.title ?: article.url,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (article.summary != null) {
+                        Text(
+                            text = article.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row {
+                        if (article.publishedAt != null) {
+                            Text(
+                                text = "公開: ${article.publishedAt}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = " / ",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = "生成: ${formatDate(article.createdAt)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (article.estimatedCostUsd != null) {
+                            Text(
+                                text = " / ",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$${String.format("%.4f", article.estimatedCostUsd)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                    }
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "削除",
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (article.status == ProcessingStatus.COMPLETED) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = "再生",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "詳細度",
-                style = MaterialTheme.typography.titleMedium
-            )
-
-            Column(modifier = Modifier.selectableGroup()) {
-                DetailLevelOption(
-                    label = "ざっくり",
-                    description = "要点のみをサクッと",
-                    selected = uiState.detailLevel == DetailLevel.BRIEF,
-                    onClick = { viewModel.updateDetailLevel(DetailLevel.BRIEF) }
-                )
-                DetailLevelOption(
-                    label = "ほどほど",
-                    description = "主要な内容をバランスよく",
-                    selected = uiState.detailLevel == DetailLevel.MODERATE,
-                    onClick = { viewModel.updateDetailLevel(DetailLevel.MODERATE) }
-                )
-                DetailLevelOption(
-                    label = "くわしく",
-                    description = "詳細な解説付き",
-                    selected = uiState.detailLevel == DetailLevel.DETAILED,
-                    onClick = { viewModel.updateDetailLevel(DetailLevel.DETAILED) }
+            // 再生進捗バー（部分的に聴いた場合のみ表示）
+            if (article.status == ProcessingStatus.COMPLETED && article.playbackProgress > 0f) {
+                Spacer(modifier = Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { article.playbackProgress },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = if (article.isListened) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
                 )
             }
+        }
+    }
+}
 
-            Spacer(modifier = Modifier.weight(1f))
+@Composable
+private fun StatusIcon(status: ProcessingStatus, isListened: Boolean) {
+    when (status) {
+        ProcessingStatus.PENDING -> Icon(
+            Icons.Default.HourglassEmpty,
+            contentDescription = "待機中",
+            tint = MaterialTheme.colorScheme.outline
+        )
+        ProcessingStatus.FETCHING_ARTICLE -> Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                strokeWidth = 2.dp
+            )
+            Text("取得中", style = MaterialTheme.typography.labelSmall)
+        }
+        ProcessingStatus.GENERATING_SCRIPT -> Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                strokeWidth = 2.dp
+            )
+            Text("生成中", style = MaterialTheme.typography.labelSmall)
+        }
+        ProcessingStatus.SYNTHESIZING_AUDIO -> Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                strokeWidth = 2.dp
+            )
+            Text("合成中", style = MaterialTheme.typography.labelSmall)
+        }
+        ProcessingStatus.COMPLETED -> Icon(
+            Icons.Default.CheckCircle,
+            contentDescription = if (isListened) "聴き終わり" else "完了",
+            tint = if (isListened) {
+                MaterialTheme.colorScheme.outline
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+        )
+        ProcessingStatus.FAILED -> Icon(
+            Icons.Default.Error,
+            contentDescription = "失敗",
+            tint = MaterialTheme.colorScheme.error
+        )
+    }
+}
 
-            Button(
-                onClick = viewModel::submitUrl,
-                modifier = Modifier.fillMaxWidth(),
+@Composable
+private fun AddArticleSheet(
+    uiState: HomeUiState,
+    onUrlChange: (String) -> Unit,
+    onDetailLevelChange: (DetailLevel) -> Unit,
+    onSubmit: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(24.dp)
+    ) {
+        Text(
+            text = "記事を追加",
+            style = MaterialTheme.typography.titleLarge
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        OutlinedTextField(
+            value = uiState.url,
+            onValueChange = onUrlChange,
+            label = { Text("URL") },
+            placeholder = { Text("https://...") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            isError = uiState.errorMessage != null
+        )
+
+        if (uiState.errorMessage != null) {
+            Text(
+                text = uiState.errorMessage,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Text(
+            text = "詳細度",
+            style = MaterialTheme.typography.titleSmall
+        )
+
+        Column(modifier = Modifier.selectableGroup()) {
+            DetailLevelOption(
+                label = "ざっくり",
+                description = "要点のみ",
+                selected = uiState.detailLevel == DetailLevel.BRIEF,
+                onClick = { onDetailLevelChange(DetailLevel.BRIEF) }
+            )
+            DetailLevelOption(
+                label = "ほどほど",
+                description = "主要な内容",
+                selected = uiState.detailLevel == DetailLevel.MODERATE,
+                onClick = { onDetailLevelChange(DetailLevel.MODERATE) }
+            )
+            DetailLevelOption(
+                label = "くわしく",
+                description = "詳細な解説",
+                selected = uiState.detailLevel == DetailLevel.DETAILED,
+                onClick = { onDetailLevelChange(DetailLevel.DETAILED) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            TextButton(onClick = onDismiss) {
+                Text("キャンセル")
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            TextButton(
+                onClick = onSubmit,
                 enabled = !uiState.isSubmitting
             ) {
                 if (uiState.isSubmitting) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
-                        color = MaterialTheme.colorScheme.onPrimary
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
                     )
                 } else {
-                    Text("音声を生成")
+                    Text("追加")
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
@@ -184,17 +469,17 @@ private fun DetailLevelOption(
                 onClick = onClick,
                 role = Role.RadioButton
             )
-            .padding(vertical = 8.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         RadioButton(
             selected = selected,
             onClick = null
         )
-        Column(modifier = Modifier.padding(start = 12.dp)) {
+        Column(modifier = Modifier.padding(start = 8.dp)) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodyLarge
+                style = MaterialTheme.typography.bodyMedium
             )
             Text(
                 text = description,
@@ -203,4 +488,9 @@ private fun DetailLevelOption(
             )
         }
     }
+}
+
+private fun formatDate(timestamp: Long): String {
+    val sdf = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault())
+    return sdf.format(Date(timestamp))
 }

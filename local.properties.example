@@ -1,0 +1,9 @@
+# Android SDK location (automatically set by Android Studio)
+# sdk.dir=/Users/username/Library/Android/sdk
+
+# Gemini API Key (required)
+# Get your API key from: https://aistudio.google.com/app/apikey
+GEMINI_API_KEY=your_gemini_api_key_here
+
+# VOICEVOX Server URL (optional, defaults to localhost)
+VOICEVOX_URL=http://localhost:50021

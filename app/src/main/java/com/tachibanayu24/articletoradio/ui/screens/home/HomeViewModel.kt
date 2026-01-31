@@ -2,6 +2,7 @@ package com.tachibanayu24.articletoradio.ui.screens.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tachibanayu24.articletoradio.data.entity.Article
 import com.tachibanayu24.articletoradio.data.entity.DetailLevel
 import com.tachibanayu24.articletoradio.data.repository.ArticleRepository
 import com.tachibanayu24.articletoradio.service.ProcessingScheduler
@@ -33,6 +34,9 @@ class HomeViewModel @Inject constructor(
 
     val pendingCount: StateFlow<Int> = articleRepository.getPendingCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val articles: StateFlow<List<Article>> = articleRepository.getAllArticles()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun updateUrl(url: String) {
         _uiState.value = _uiState.value.copy(url = url, errorMessage = null)
@@ -71,6 +75,12 @@ class HomeViewModel @Inject constructor(
 
     fun dismissSuccess() {
         _uiState.value = _uiState.value.copy(showSuccess = false)
+    }
+
+    fun deleteArticle(id: Long) {
+        viewModelScope.launch {
+            articleRepository.deleteArticle(id)
+        }
     }
 
     private fun isValidUrl(url: String): Boolean {

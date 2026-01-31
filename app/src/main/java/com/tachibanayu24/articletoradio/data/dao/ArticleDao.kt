@@ -36,4 +36,16 @@ interface ArticleDao {
 
     @Query("SELECT COUNT(*) FROM articles WHERE status IN (:statuses)")
     fun getCountByStatuses(statuses: List<ProcessingStatus>): Flow<Int>
+
+    @Query("UPDATE articles SET playbackPosition = :position WHERE id = :id")
+    suspend fun updatePlaybackPosition(id: Long, position: Long)
+
+    @Query("UPDATE articles SET playbackPosition = :position, duration = :duration WHERE id = :id")
+    suspend fun updatePlaybackState(id: Long, position: Long, duration: Long)
+
+    @Query("UPDATE articles SET listenedAt = :listenedAt WHERE id = :id")
+    suspend fun markAsListened(id: Long, listenedAt: Long = System.currentTimeMillis())
+
+    @Query("SELECT * FROM articles WHERE status = :status ORDER BY createdAt DESC")
+    fun getCompletedArticles(status: ProcessingStatus = ProcessingStatus.COMPLETED): Flow<List<Article>>
 }

@@ -17,7 +17,12 @@ class ArticleRepository @Inject constructor(
     fun getArticleById(id: Long): Flow<Article?> = articleDao.getArticleByIdFlow(id)
 
     fun getPendingCount(): Flow<Int> = articleDao.getCountByStatuses(
-        listOf(ProcessingStatus.PENDING, ProcessingStatus.PROCESSING)
+        listOf(
+            ProcessingStatus.PENDING,
+            ProcessingStatus.FETCHING_ARTICLE,
+            ProcessingStatus.GENERATING_SCRIPT,
+            ProcessingStatus.SYNTHESIZING_AUDIO
+        )
     )
 
     suspend fun createArticle(url: String, detailLevel: DetailLevel): Long {
@@ -43,7 +48,9 @@ class ArticleRepository @Inject constructor(
         id: Long,
         title: String,
         summary: String,
-        audioFilePath: String
+        audioFilePath: String,
+        publishedAt: String? = null,
+        estimatedCostUsd: Double? = null
     ) {
         val article = articleDao.getArticleById(id) ?: return
         articleDao.update(
@@ -51,6 +58,8 @@ class ArticleRepository @Inject constructor(
                 title = title,
                 summary = summary,
                 audioFilePath = audioFilePath,
+                publishedAt = publishedAt,
+                estimatedCostUsd = estimatedCostUsd,
                 status = ProcessingStatus.COMPLETED,
                 completedAt = System.currentTimeMillis()
             )
@@ -61,5 +70,19 @@ class ArticleRepository @Inject constructor(
 
     suspend fun deleteArticle(id: Long) {
         articleDao.deleteById(id)
+    }
+
+    fun getCompletedArticles(): Flow<List<Article>> = articleDao.getCompletedArticles()
+
+    suspend fun updatePlaybackPosition(id: Long, position: Long) {
+        articleDao.updatePlaybackPosition(id, position)
+    }
+
+    suspend fun updatePlaybackState(id: Long, position: Long, duration: Long) {
+        articleDao.updatePlaybackState(id, position, duration)
+    }
+
+    suspend fun markAsListened(id: Long) {
+        articleDao.markAsListened(id)
     }
 }

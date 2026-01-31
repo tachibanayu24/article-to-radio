@@ -11,7 +11,8 @@ import javax.inject.Singleton
 data class ArticleContent(
     val title: String,
     val content: String,
-    val url: String
+    val url: String,
+    val publishedAt: String? = null  // ISO 8601 or human-readable date
 )
 
 @Singleton
@@ -31,13 +32,15 @@ class ArticleFetcher @Inject constructor() {
 
             val title = extractTitle(doc)
             val content = extractContent(doc)
+            val publishedAt = extractPublishedDate(doc)
 
-            Timber.d("Fetched article: $title (${content.length} chars)")
+            Timber.d("Fetched article: $title (${content.length} chars), published: $publishedAt")
 
             ArticleContent(
                 title = title,
                 content = content,
-                url = url
+                url = url,
+                publishedAt = publishedAt
             )
         } catch (e: Exception) {
             Timber.e(e, "Failed to fetch article: $url")
@@ -51,6 +54,50 @@ class ArticleFetcher @Inject constructor() {
             ?: doc.select("meta[name=twitter:title]").attr("content").takeIf { it.isNotBlank() }
             ?: doc.title().takeIf { it.isNotBlank() }
             ?: "タイトルなし"
+    }
+
+    private fun extractPublishedDate(doc: Document): String? {
+        // Try various date meta tags
+        val dateSelectors = listOf(
+            "meta[property=article:published_time]" to "content",
+            "meta[name=pubdate]" to "content",
+            "meta[name=publishdate]" to "content",
+            "meta[name=date]" to "content",
+            "meta[itemprop=datePublished]" to "content",
+            "time[datetime]" to "datetime",
+            "time[pubdate]" to "datetime"
+        )
+
+        for ((selector, attr) in dateSelectors) {
+            val value = doc.select(selector).attr(attr).takeIf { it.isNotBlank() }
+            if (value != null) {
+                return formatDate(value)
+            }
+        }
+
+        // Try JSON-LD
+        val jsonLd = doc.select("script[type=application/ld+json]").html()
+        val dateMatch = Regex(""""datePublished"\s*:\s*"([^"]+)"""").find(jsonLd)
+        if (dateMatch != null) {
+            return formatDate(dateMatch.groupValues[1])
+        }
+
+        return null
+    }
+
+    private fun formatDate(dateString: String): String {
+        // Try to parse ISO 8601 date and format nicely
+        return try {
+            val date = dateString.take(10) // Take YYYY-MM-DD part
+            if (date.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
+                val parts = date.split("-")
+                "${parts[0]}年${parts[1].toInt()}月${parts[2].toInt()}日"
+            } else {
+                dateString
+            }
+        } catch (e: Exception) {
+            dateString
+        }
     }
 
     private fun extractContent(doc: Document): String {

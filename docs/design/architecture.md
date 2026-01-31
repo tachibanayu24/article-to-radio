@@ -68,32 +68,60 @@ data class Article(
     val title: String?,                 // 記事タイトル
     val summary: String?,               // 140文字以下の要約
     val detailLevel: DetailLevel,       // ざっくり/ほどほど/くわしく
-    val status: ProcessingStatus,       // pending/processing/completed/failed
+    val status: ProcessingStatus,       // 処理ステータス
     val audioFilePath: String?,         // 生成された音声ファイルのパス
+    val errorMessage: String?,          // エラーメッセージ
     val createdAt: Long,                // 作成日時
-    val completedAt: Long?              // 完了日時
+    val completedAt: Long?,             // 完了日時
+    val publishedAt: String?,           // 記事の公開日
+    val playbackPosition: Long = 0,     // 再生位置（ミリ秒）
+    val duration: Long = 0,             // 音声の長さ（ミリ秒）
+    val listenedAt: Long? = null        // 聴き終わった日時
 )
 
 enum class DetailLevel { BRIEF, MODERATE, DETAILED }
-enum class ProcessingStatus { PENDING, PROCESSING, COMPLETED, FAILED }
+enum class ProcessingStatus {
+    PENDING,            // 待機中
+    FETCHING_ARTICLE,   // 記事取得中
+    GENERATING_SCRIPT,  // 台本生成中
+    SYNTHESIZING_AUDIO, // 音声合成中
+    COMPLETED,          // 完了
+    FAILED              // 失敗
+}
 ```
 
 ## 外部サービス
 
-### Gemini API
+### Gemini API (Firebase AI)
 
 - **用途**: 記事分析、台本生成、要約生成
-- **モデル**: `gemini-3-flash`（Pro級の推論能力をFlash級のスピード・コストで提供）
-- **SDK**: Google AI SDK for Android（直接APIを叩かずSDK経由）
-- **認証**: API Key
-- **出力形式**: JSON スキーマ指定（title, summary, script）
+- **モデル**: `gemini-3-flash-preview`
+- **SDK**: Firebase AI Logic SDK（responseSchema対応）
+- **認証**: google-services.json（Firebaseプロジェクト）
+- **出力形式**: JSON Schema指定による構造化出力
 
-#### 料金（per 1M tokens）
+#### 台本スキーマ
 
-| 種別 | 料金 |
-|------|------|
-| Input | $0.50 |
-| Output | $3.00 |
+```json
+{
+  "title": "記事タイトル",
+  "summary": "記事の概要",
+  "segments": [
+    {"text": "セグメントテキスト", "emotion": "neutral|excited|serious|happy|sad|question"}
+  ]
+}
+```
+
+#### 感情パラメータ
+
+| 感情 | 用途 | VOICEVOXへの影響 |
+|------|------|-----------------|
+| neutral | 通常の語り | 標準設定 |
+| excited | 驚き・興奮 | 速度↑ ピッチ↑ 抑揚↑ |
+| serious | 重要ポイント | 速度↓ 抑揚↓ |
+| happy | 嬉しいニュース | ピッチ↑ 抑揚↑ |
+| sad | 残念なニュース | 速度↓ ピッチ↓ 抑揚↓ |
+| question | 疑問 | ピッチ↑ |
 
 ※ アプリ内でトークン数と推定料金をログ出力
 
@@ -119,13 +147,14 @@ enum class ProcessingStatus { PENDING, PROCESSING, COMPLETED, FAILED }
 
 ### 3. 再生画面
 - 音声プレイヤー（再生/一時停止、シークバー）
+- 再生速度選択（0.75x / 1.0x / 1.25x / 1.5x / 2.0x）
 - 記事タイトル、要約表示
 - 元記事を開くボタン
+- 再生位置は自動保存、次回起動時に復元
 
 ### 4. 設定画面
-- VOICEVOXサーバーURL設定
-- Gemini APIキー設定
-- 音声キャラクター選択
+- 音声キャラクター選択（ずんだもん、四国めたん等）
+- テーマ設定（システム / ライト / ダーク）
 
 ## 技術的考慮事項
 
@@ -165,18 +194,29 @@ class GoogleCloudTtsService : TextToSpeechService {
 ### Phase 1: 基盤構築 ✅
 - [x] プロジェクトセットアップ（Hilt, Room, Navigation）
 - [x] データモデル定義
-- [x] 基本UI（ホーム、履歴一覧、再生、設定）
+- [x] 基本UI（ホーム、再生、設定）
 
 ### Phase 2: コア機能 ✅
 - [x] 記事スクレイピング（Jsoup）
 - [x] Gemini API連携（台本生成、トークン/料金計算）
 - [x] VOICEVOX連携
+- [x] Firebase AI SDK移行（responseSchema対応）
 
 ### Phase 3: バックグラウンド処理 ✅
 - [x] WorkManagerによるキュー処理
+- [x] 詳細ステータス表示（取得中/生成中/合成中）
 - [ ] 通知機能
 
-### Phase 4: 仕上げ
+### Phase 4: 拡張機能 ✅
+- [x] 感情パラメータ付き台本生成
+- [x] VOICEVOX感情パラメータ対応（速度/ピッチ/抑揚）
+- [x] 再生速度選択（0.75x〜2.0x）
+- [x] 再生位置保存・復元
+- [x] 記事公開日表示
+- [x] テーマ設定（システム/ライト/ダーク）
+- [x] 記事削除機能
+
+### Phase 5: 仕上げ
 - [ ] ビルド確認・動作テスト
 - [ ] Cloud Runデプロイ（VOICEVOX）
 - [ ] UI調整・エラーハンドリング強化

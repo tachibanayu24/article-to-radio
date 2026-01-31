@@ -33,7 +33,10 @@ fun NavGraph(
             HomeScreen(
                 sharedUrl = sharedUrl,
                 onNavigateToHistory = { navController.navigate(Screen.History.route) },
-                onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
+                onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
+                onNavigateToPlayer = { articleId ->
+                    navController.navigate(Screen.Player.createRoute(articleId))
+                }
             )
         }
 

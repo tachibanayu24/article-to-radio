@@ -158,7 +158,9 @@ private fun ArticleItem(
 private fun StatusIcon(status: ProcessingStatus) {
     val (icon, tint) = when (status) {
         ProcessingStatus.PENDING -> Icons.Default.HourglassEmpty to MaterialTheme.colorScheme.outline
-        ProcessingStatus.PROCESSING -> Icons.Default.Sync to MaterialTheme.colorScheme.primary
+        ProcessingStatus.FETCHING_ARTICLE,
+        ProcessingStatus.GENERATING_SCRIPT,
+        ProcessingStatus.SYNTHESIZING_AUDIO -> Icons.Default.Sync to MaterialTheme.colorScheme.primary
         ProcessingStatus.COMPLETED -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.primary
         ProcessingStatus.FAILED -> Icons.Default.Error to MaterialTheme.colorScheme.error
     }

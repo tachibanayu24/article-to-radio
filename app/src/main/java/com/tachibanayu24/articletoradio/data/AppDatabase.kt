@@ -7,7 +7,7 @@ import com.tachibanayu24.articletoradio.data.entity.Article
 
 @Database(
     entities = [Article::class],
-    version = 1,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
