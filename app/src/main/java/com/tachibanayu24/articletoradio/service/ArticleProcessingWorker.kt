@@ -1,9 +1,18 @@
 package com.tachibanayu24.articletoradio.service
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.tachibanayu24.articletoradio.ArticleToRadioApplication
+import com.tachibanayu24.articletoradio.MainActivity
+import com.tachibanayu24.articletoradio.R
 import com.tachibanayu24.articletoradio.api.ArticleFetcher
 import com.tachibanayu24.articletoradio.api.GeminiService
 import com.tachibanayu24.articletoradio.api.VoicevoxService
@@ -124,6 +133,13 @@ class ArticleProcessingWorker @AssistedInject constructor(
 
             Timber.d("[${article.id}] Article processed successfully")
 
+            // 完了通知を発行
+            showNotification(
+                title = "変換完了",
+                message = scriptResult.title,
+                articleId = article.id
+            )
+
         } catch (e: Exception) {
             Timber.e(e, "[${article.id}] Failed to process article")
             articleRepository.updateStatus(
@@ -131,6 +147,47 @@ class ArticleProcessingWorker @AssistedInject constructor(
                 ProcessingStatus.FAILED,
                 e.message
             )
+
+            // 失敗通知を発行
+            showNotification(
+                title = "変換失敗",
+                message = e.message ?: "エラーが発生しました",
+                articleId = article.id
+            )
         }
+    }
+
+    private fun showNotification(title: String, message: String, articleId: Long) {
+        // 通知権限の確認
+        if (ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            Timber.d("Notification permission not granted")
+            return
+        }
+
+        // タップ時にアプリを開くIntent
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            articleId.toInt(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, ArticleToRadioApplication.CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(articleId.toInt(), notification)
     }
 }
