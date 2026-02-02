@@ -3,7 +3,9 @@ package com.tachibanayu24.articletoradio.data
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.tachibanayu24.articletoradio.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -18,6 +20,10 @@ object SettingsKeys {
     val SELECTED_CHARACTER = stringPreferencesKey("selected_character") // キャラクターID
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+
+    // 推薦機能（将来拡張用）
+    val RECOMMENDATION_KEYWORDS = stringSetPreferencesKey("recommendation_keywords")
+    val RECOMMENDATION_MAX_COUNT = intPreferencesKey("recommendation_max_count")
 }
 
 suspend fun Context.getSelectedSpeaker(): String {

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -14,14 +15,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -64,6 +68,13 @@ fun SettingsScreen(
         if (uiState.saveSuccess) {
             snackbarHostState.showSnackbar("設定を保存しました")
             viewModel.dismissSaveSuccess()
+        }
+    }
+
+    LaunchedEffect(uiState.recommendationResult) {
+        uiState.recommendationResult?.let { result ->
+            snackbarHostState.showSnackbar(result.message)
+            viewModel.dismissRecommendationResult()
         }
     }
 
@@ -162,6 +173,45 @@ fun SettingsScreen(
                 enabled = !uiState.isSaving
             ) {
                 Text("保存")
+            }
+
+            Spacer(modifier = Modifier.height(32.dp))
+
+            HorizontalDivider()
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // 開発者向けセクション
+            Text(
+                text = "開発者向け",
+                style = MaterialTheme.typography.titleMedium
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "Google News RSSから記事を取得し、Geminiで選定してキューに追加します",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            OutlinedButton(
+                onClick = viewModel::executeRecommendation,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !uiState.isRecommending
+            ) {
+                if (uiState.isRecommending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("記事を推薦中...")
+                } else {
+                    Text("記事推薦テスト")
+                }
             }
         }
     }

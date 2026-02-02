@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.tachibanayu24.articletoradio.data.saveSettings
 import com.tachibanayu24.articletoradio.data.settingsDataStore
 import com.tachibanayu24.articletoradio.data.SettingsKeys
+import com.tachibanayu24.articletoradio.service.RecommendationService
 import com.tachibanayu24.articletoradio.ui.theme.ThemeMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -20,12 +21,21 @@ data class SettingsUiState(
     val selectedSpeaker: String = "ずんだもん",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val isSaving: Boolean = false,
-    val saveSuccess: Boolean = false
+    val saveSuccess: Boolean = false,
+    // 推薦機能
+    val isRecommending: Boolean = false,
+    val recommendationResult: RecommendationUiResult? = null
+)
+
+data class RecommendationUiResult(
+    val success: Boolean,
+    val message: String
 )
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val recommendationService: RecommendationService
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -67,5 +77,38 @@ class SettingsViewModel @Inject constructor(
 
     fun dismissSaveSuccess() {
         _uiState.value = _uiState.value.copy(saveSuccess = false)
+    }
+
+    fun executeRecommendation() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isRecommending = true, recommendationResult = null)
+            try {
+                val result = recommendationService.executeRecommendation()
+                val message = if (result.successCount > 0) {
+                    "${result.successCount}件の記事を追加しました"
+                } else {
+                    "記事が見つかりませんでした"
+                }
+                _uiState.value = _uiState.value.copy(
+                    isRecommending = false,
+                    recommendationResult = RecommendationUiResult(
+                        success = result.successCount > 0,
+                        message = message
+                    )
+                )
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isRecommending = false,
+                    recommendationResult = RecommendationUiResult(
+                        success = false,
+                        message = "推薦に失敗しました: ${e.message}"
+                    )
+                )
+            }
+        }
+    }
+
+    fun dismissRecommendationResult() {
+        _uiState.value = _uiState.value.copy(recommendationResult = null)
     }
 }
