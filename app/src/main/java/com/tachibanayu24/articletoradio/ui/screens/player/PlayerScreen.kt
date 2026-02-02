@@ -63,8 +63,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.tachibanayu24.articletoradio.util.CharacterUtil
+import com.tachibanayu24.articletoradio.util.DateFormatter
 import kotlin.math.abs
 import kotlinx.coroutines.delay
+
+private val PLAYBACK_SPEEDS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+private const val AUTO_SCROLL_DELAY_MS = 3000L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,7 +81,6 @@ fun PlayerScreen(
     val context = LocalContext.current
     val listState = rememberLazyListState()
     var lastUserScrollTime by remember { mutableStateOf(0L) }
-    val autoScrollDelayMs = 3000L // ユーザー操作後、3秒後に自動スクロール復帰
 
     LaunchedEffect(articleId) {
         viewModel.loadArticle(articleId)
@@ -104,8 +107,8 @@ fun PlayerScreen(
     LaunchedEffect(uiState.currentSegmentIndex, uiState.isPlaying) {
         if (uiState.currentSegmentIndex >= 0 && uiState.isPlaying) {
             val timeSinceUserScroll = System.currentTimeMillis() - lastUserScrollTime
-            if (timeSinceUserScroll < autoScrollDelayMs) {
-                delay(autoScrollDelayMs - timeSinceUserScroll)
+            if (timeSinceUserScroll < AUTO_SCROLL_DELAY_MS) {
+                delay(AUTO_SCROLL_DELAY_MS - timeSinceUserScroll)
             }
             listState.animateScrollToItem(uiState.currentSegmentIndex)
         }
@@ -295,11 +298,11 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = formatTime(uiState.currentPosition),
+                            text = DateFormatter.formatPlaybackTime(uiState.currentPosition),
                             style = MaterialTheme.typography.labelSmall
                         )
                         Text(
-                            text = formatTime(uiState.duration),
+                            text = DateFormatter.formatPlaybackTime(uiState.duration),
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
@@ -351,7 +354,7 @@ fun PlayerScreen(
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+                        PLAYBACK_SPEEDS.forEach { speed ->
                             FilterChip(
                                 selected = uiState.playbackSpeed == speed,
                                 onClick = { viewModel.setPlaybackSpeed(speed) },
@@ -426,11 +429,4 @@ private fun LyricStyleSegment(
             .clickable { onClick() }
             .padding(vertical = 8.dp, horizontal = 16.dp)
     )
-}
-
-private fun formatTime(milliseconds: Long): String {
-    val totalSeconds = milliseconds / 1000
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return "%d:%02d".format(minutes, seconds)
 }

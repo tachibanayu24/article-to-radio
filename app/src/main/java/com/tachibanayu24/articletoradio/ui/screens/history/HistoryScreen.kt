@@ -35,9 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.tachibanayu24.articletoradio.data.entity.Article
 import com.tachibanayu24.articletoradio.data.entity.ProcessingStatus
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.tachibanayu24.articletoradio.ui.components.ProcessingStatusIcon
+import com.tachibanayu24.articletoradio.util.DateFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,7 +113,7 @@ private fun ArticleItem(
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StatusIcon(status = article.status)
+            ProcessingStatusIcon(status = article.status)
 
             Column(
                 modifier = Modifier
@@ -137,7 +136,7 @@ private fun ArticleItem(
                     )
                 }
                 Text(
-                    text = formatDate(article.createdAt),
+                    text = DateFormatter.formatHistoryDate(article.createdAt),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -152,22 +151,4 @@ private fun ArticleItem(
             }
         }
     }
-}
-
-@Composable
-private fun StatusIcon(status: ProcessingStatus) {
-    val (icon, tint) = when (status) {
-        ProcessingStatus.PENDING -> Icons.Default.HourglassEmpty to MaterialTheme.colorScheme.outline
-        ProcessingStatus.FETCHING_ARTICLE,
-        ProcessingStatus.GENERATING_SCRIPT,
-        ProcessingStatus.SYNTHESIZING_AUDIO -> Icons.Default.Sync to MaterialTheme.colorScheme.primary
-        ProcessingStatus.COMPLETED -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.primary
-        ProcessingStatus.FAILED -> Icons.Default.Error to MaterialTheme.colorScheme.error
-    }
-    Icon(icon, contentDescription = status.name, tint = tint)
-}
-
-private fun formatDate(timestamp: Long): String {
-    val sdf = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault())
-    return sdf.format(Date(timestamp))
 }

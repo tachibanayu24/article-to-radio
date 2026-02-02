@@ -23,6 +23,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import timber.log.Timber
 import java.io.File
 import javax.inject.Inject
 
@@ -41,7 +44,8 @@ data class PlayerUiState(
     val playbackSpeed: Float = 1.0f,
     val currentEmotion: String = "NEUTRAL",
     val currentSegmentIndex: Int = -1,
-    val emotionSegments: List<EmotionSegment> = emptyList()
+    val emotionSegments: List<EmotionSegment> = emptyList(),
+    val error: String? = null
 )
 
 @HiltViewModel
@@ -69,14 +73,27 @@ class PlayerViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(
                 article = article,
                 playbackSpeed = savedSpeed,
-                emotionSegments = segments
+                emotionSegments = segments,
+                error = null
             )
-            article?.audioFilePath?.let { path ->
-                pendingAudioPath = path
-                pendingPosition = article.playbackPosition
-                pendingSpeed = savedSpeed
-                initializeMediaController()
+
+            if (article == null) {
+                Timber.e("Article not found: $articleId")
+                _uiState.value = _uiState.value.copy(error = "記事が見つかりません")
+                return@launch
             }
+
+            val audioPath = article.audioFilePath
+            if (audioPath.isNullOrBlank()) {
+                Timber.e("Audio file path is null for article: $articleId")
+                _uiState.value = _uiState.value.copy(error = "音声ファイルがありません")
+                return@launch
+            }
+
+            pendingAudioPath = audioPath
+            pendingPosition = article.playbackPosition
+            pendingSpeed = savedSpeed
+            initializeMediaController()
         }
     }
 
@@ -100,7 +117,11 @@ class PlayerViewModel @Inject constructor(
     private fun setupPlayer(controller: MediaController) {
         val path = pendingAudioPath ?: return
         val file = File(path)
-        if (!file.exists()) return
+        if (!file.exists()) {
+            Timber.e("Audio file not found: $path")
+            _uiState.value = _uiState.value.copy(error = "音声ファイルが見つかりません")
+            return
+        }
 
         val article = _uiState.value.article
 
@@ -139,8 +160,29 @@ class PlayerViewModel @Inject constructor(
     private fun parseEmotionTimeline(json: String?): List<EmotionSegment> {
         if (json.isNullOrBlank()) return emptyList()
         return try {
+            val gson = Gson()
+            val type = object : TypeToken<List<EmotionSegmentDto>>() {}.type
+            val dtos: List<EmotionSegmentDto> = gson.fromJson(json, type)
+            dtos.map { dto ->
+                EmotionSegment(
+                    text = dto.text ?: "",
+                    emotion = dto.emotion,
+                    startMs = dto.startMs,
+                    endMs = dto.endMs
+                )
+            }
+        } catch (e: Exception) {
+            Timber.w(e, "Failed to parse emotion timeline with Gson, trying fallback")
+            parseEmotionTimelineFallback(json)
+        }
+    }
+
+    /**
+     * Gsonパースに失敗した場合のフォールバック（Regexベース）
+     */
+    private fun parseEmotionTimelineFallback(json: String): List<EmotionSegment> {
+        return try {
             val segments = mutableListOf<EmotionSegment>()
-            // textを含むJSON解析
             val pattern = Regex("""\{"text":"((?:[^"\\]|\\.)*)","emotion":"(\w+)","startMs":(\d+),"endMs":(\d+)\}""")
             pattern.findAll(json).forEach { match ->
                 val text = match.groupValues[1]
@@ -168,9 +210,18 @@ class PlayerViewModel @Inject constructor(
             }
             segments
         } catch (e: Exception) {
+            Timber.e(e, "Failed to parse emotion timeline")
             emptyList()
         }
     }
+
+    // Gson用のデータクラス
+    private data class EmotionSegmentDto(
+        val text: String?,
+        val emotion: String,
+        val startMs: Long,
+        val endMs: Long
+    )
 
     fun setPlaybackSpeed(speed: Float) {
         mediaController?.setPlaybackSpeed(speed)

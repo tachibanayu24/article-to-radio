@@ -5,9 +5,11 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.generationConfig
+import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
+import com.google.gson.reflect.TypeToken
 import com.tachibanayu24.articletoradio.data.entity.DetailLevel
 import timber.log.Timber
-import com.tachibanayu24.articletoradio.api.CharacterPrompts
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -44,6 +46,9 @@ data class ScriptGenerationResult(
     val estimatedCostUsd: Double
 )
 
+/**
+ * Gemini APIを使用して記事から解説台本を生成するサービス
+ */
 @Singleton
 class GeminiService @Inject constructor() {
 
@@ -93,6 +98,16 @@ class GeminiService @Inject constructor() {
         private const val OUTPUT_COST_PER_MILLION = 12.00
     }
 
+    /**
+     * 記事から解説台本を生成する
+     *
+     * @param articleContent 記事の本文
+     * @param articleUrl 記事のURL
+     * @param detailLevel 解説の詳細度
+     * @param characterName キャラクター名（VOICEVOXスピーカー名）
+     * @return 生成された台本とメタデータ
+     * @throws Exception 生成に失敗した場合
+     */
     suspend fun generateScript(
         articleContent: String,
         articleUrl: String,
@@ -173,7 +188,12 @@ $articleUrl
 $articleContent
 """.trimIndent()
 
-        val response = model.generateContent(prompt)
+        val response = try {
+            model.generateContent(prompt)
+        } catch (e: Exception) {
+            Timber.e(e, "Gemini API call failed")
+            throw Exception(toUserFriendlyMessage(e), e)
+        }
 
         val usage = response.usageMetadata
         val inputTokens = usage?.promptTokenCount ?: 0
@@ -181,7 +201,8 @@ $articleContent
 
         val estimatedCost = calculateCost(inputTokens, outputTokens)
 
-        val jsonText = response.text ?: throw Exception("Empty response from Gemini")
+        val jsonText = response.text
+            ?: throw Exception("台本の生成に失敗しました。時間をおいて再試行してください")
         val parsed = parseScriptResponse(jsonText)
 
         Timber.d("Gemini usage - Input: $inputTokens tokens, Output: $outputTokens tokens, Cost: $${"%.6f".format(estimatedCost)}")
@@ -232,10 +253,43 @@ $articleContent
             .replace("```", "")
             .trim()
 
+        return try {
+            val gson = Gson()
+            val response = gson.fromJson(cleanJson, GeminiScriptResponse::class.java)
+
+            val segments = response.segments?.mapNotNull { seg ->
+                val emotion = try {
+                    Emotion.valueOf(seg.emotion.uppercase())
+                } catch (e: Exception) {
+                    Timber.w("Unknown emotion type: ${seg.emotion}, defaulting to NEUTRAL")
+                    Emotion.NEUTRAL
+                }
+                ScriptSegment(seg.text, emotion)
+            } ?: emptyList()
+
+            val pronunciations = response.pronunciations?.map { p ->
+                Pronunciation(p.word, p.reading)
+            } ?: emptyList()
+
+            ParsedScript(
+                title = response.title ?: "タイトルなし",
+                summary = response.summary ?: "",
+                segments = segments,
+                pronunciations = pronunciations
+            )
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to parse Gemini response with Gson, falling back to regex")
+            parseScriptResponseFallback(cleanJson)
+        }
+    }
+
+    /**
+     * Gsonパースに失敗した場合のフォールバック（Regexベース）
+     */
+    private fun parseScriptResponseFallback(cleanJson: String): ParsedScript {
         val titleMatch = Regex(""""title"\s*:\s*"([^"]+)"""").find(cleanJson)
         val summaryMatch = Regex(""""summary"\s*:\s*"([^"]+)"""").find(cleanJson)
 
-        // Parse segments array
         val segments = mutableListOf<ScriptSegment>()
         val segmentPattern = Regex("""\{\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"emotion"\s*:\s*"(\w+)"\s*\}""")
         segmentPattern.findAll(cleanJson).forEach { match ->
@@ -244,12 +298,12 @@ $articleContent
             val emotion = try {
                 Emotion.valueOf(emotionStr.uppercase())
             } catch (e: Exception) {
+                Timber.w("Unknown emotion type: $emotionStr, defaulting to NEUTRAL")
                 Emotion.NEUTRAL
             }
             segments.add(ScriptSegment(text, emotion))
         }
 
-        // Fallback: if no segments found, try old format
         if (segments.isEmpty()) {
             val scriptMatch = Regex(""""script"\s*:\s*"((?:[^"\\]|\\.)*)"""").find(cleanJson)
             val script = scriptMatch?.groupValues?.get(1)?.unescapeJson() ?: ""
@@ -258,7 +312,6 @@ $articleContent
             }
         }
 
-        // Parse pronunciations array
         val pronunciations = mutableListOf<Pronunciation>()
         val pronunciationPattern = Regex("""\{\s*"word"\s*:\s*"([^"]+)"\s*,\s*"reading"\s*:\s*"([^"]+)"\s*\}""")
         pronunciationPattern.findAll(cleanJson).forEach { match ->
@@ -283,10 +336,61 @@ $articleContent
             .replace("\\\\", "\\")
     }
 
+    // Gson用のデータクラス
+    private data class GeminiScriptResponse(
+        val title: String?,
+        val summary: String?,
+        val segments: List<SegmentDto>?,
+        val pronunciations: List<PronunciationDto>?
+    )
+
+    private data class SegmentDto(
+        val text: String,
+        val emotion: String
+    )
+
+    private data class PronunciationDto(
+        val word: String,
+        val reading: String
+    )
+
     private data class ParsedScript(
         val title: String,
         val summary: String,
         val segments: List<ScriptSegment>,
         val pronunciations: List<Pronunciation>
     )
+
+    /**
+     * 技術的なエラーメッセージをユーザー向けに変換
+     */
+    private fun toUserFriendlyMessage(e: Exception): String {
+        val message = e.message ?: ""
+        return when {
+            message.contains("Unable to resolve host") ||
+            message.contains("No address associated with hostname") ||
+            message.contains("UnknownHostException") ->
+                "ネットワーク接続を確認してください"
+
+            message.contains("timeout", ignoreCase = true) ->
+                "接続がタイムアウトしました。時間をおいて再試行してください"
+
+            message.contains("quota", ignoreCase = true) ||
+            message.contains("rate limit", ignoreCase = true) ->
+                "APIの利用制限に達しました。時間をおいて再試行してください"
+
+            message.contains("401") || message.contains("403") ||
+            message.contains("authentication", ignoreCase = true) ->
+                "API認証エラーが発生しました"
+
+            message.contains("500") || message.contains("502") || message.contains("503") ->
+                "サーバーエラーが発生しました。時間をおいて再試行してください"
+
+            message.contains("safety", ignoreCase = true) ||
+            message.contains("blocked", ignoreCase = true) ->
+                "コンテンツがブロックされました。別の記事をお試しください"
+
+            else -> "台本の生成に失敗しました"
+        }
+    }
 }

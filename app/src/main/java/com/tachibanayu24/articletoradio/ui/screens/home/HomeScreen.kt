@@ -77,10 +77,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.tachibanayu24.articletoradio.data.entity.Article
 import com.tachibanayu24.articletoradio.data.entity.DetailLevel
 import com.tachibanayu24.articletoradio.data.entity.ProcessingStatus
+import com.tachibanayu24.articletoradio.ui.components.ProcessingStatusIcon
 import com.tachibanayu24.articletoradio.util.CharacterUtil
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.tachibanayu24.articletoradio.util.DateFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -317,9 +316,10 @@ private fun ArticleCard(
                     verticalAlignment = Alignment.Top,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    StatusIcon(
+                    ProcessingStatusIcon(
                         status = article.status,
-                        isListened = article.isListened
+                        isListened = article.isListened,
+                        showDetails = true
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -350,7 +350,7 @@ private fun ArticleCard(
                         Text(
                             text = buildString {
                                 append(detailLevelText)
-                                append("  |  作成 ${formatDate(article.createdAt)}")
+                                append("  |  作成 ${DateFormatter.formatCardDate(article.createdAt)}")
                                 if (article.publishedAt != null) {
                                     append("  |  公開 ${article.publishedAt}")
                                 }
@@ -364,6 +364,17 @@ private fun ArticleCard(
                                 text = "API: $${String.format("%.4f", article.estimatedCostUsd)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                        // エラーメッセージ表示
+                        if (article.status == ProcessingStatus.FAILED && article.errorMessage != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = article.errorMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -390,248 +401,3 @@ private fun ArticleCard(
     }
 }
 
-@Composable
-private fun StatusIcon(status: ProcessingStatus, isListened: Boolean) {
-    when (status) {
-        ProcessingStatus.PENDING -> Icon(
-            Icons.Default.HourglassEmpty,
-            contentDescription = "待機中",
-            tint = MaterialTheme.colorScheme.outline
-        )
-        ProcessingStatus.FETCHING_ARTICLE -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(24.dp),
-                strokeWidth = 2.dp
-            )
-            Text("取得中", style = MaterialTheme.typography.labelSmall)
-        }
-        ProcessingStatus.GENERATING_SCRIPT -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(24.dp),
-                strokeWidth = 2.dp
-            )
-            Text("生成中", style = MaterialTheme.typography.labelSmall)
-        }
-        ProcessingStatus.SYNTHESIZING_AUDIO -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(24.dp),
-                strokeWidth = 2.dp
-            )
-            Text("合成中", style = MaterialTheme.typography.labelSmall)
-        }
-        ProcessingStatus.COMPLETED -> Icon(
-            Icons.Default.CheckCircle,
-            contentDescription = if (isListened) "聴き終わり" else "完了",
-            tint = if (isListened) {
-                MaterialTheme.colorScheme.outline
-            } else {
-                MaterialTheme.colorScheme.primary
-            }
-        )
-        ProcessingStatus.FAILED -> Icon(
-            Icons.Default.Error,
-            contentDescription = "失敗",
-            tint = MaterialTheme.colorScheme.error
-        )
-    }
-}
-
-@Composable
-private fun AddArticleSheet(
-    uiState: HomeUiState,
-    onUrlChange: (String) -> Unit,
-    onDetailLevelChange: (DetailLevel) -> Unit,
-    onCharacterChange: (String) -> Unit,
-    onSubmit: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(24.dp)
-    ) {
-        Text(
-            text = "記事を追加",
-            style = MaterialTheme.typography.titleLarge
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        OutlinedTextField(
-            value = uiState.url,
-            onValueChange = onUrlChange,
-            label = { Text("URL") },
-            placeholder = { Text("https://...") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            isError = uiState.errorMessage != null
-        )
-
-        if (uiState.errorMessage != null) {
-            Text(
-                text = uiState.errorMessage,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // キャラクター選択
-        Text(
-            text = "キャラクター",
-            style = MaterialTheme.typography.titleSmall
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(CharacterUtil.characters) { character ->
-                val characterImage = remember(character.id) {
-                    CharacterUtil.loadCharacterImage(context, character.id, "neutral")
-                }
-                CharacterChip(
-                    displayName = character.displayName,
-                    image = characterImage,
-                    selected = uiState.characterId == character.id,
-                    onClick = { onCharacterChange(character.id) }
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = "詳細度",
-            style = MaterialTheme.typography.titleSmall
-        )
-
-        Column(modifier = Modifier.selectableGroup()) {
-            DetailLevelOption(
-                label = "ざっくり",
-                description = "要点のみ",
-                selected = uiState.detailLevel == DetailLevel.BRIEF,
-                onClick = { onDetailLevelChange(DetailLevel.BRIEF) }
-            )
-            DetailLevelOption(
-                label = "ほどほど",
-                description = "主要な内容",
-                selected = uiState.detailLevel == DetailLevel.MODERATE,
-                onClick = { onDetailLevelChange(DetailLevel.MODERATE) }
-            )
-            DetailLevelOption(
-                label = "くわしく",
-                description = "詳細な解説",
-                selected = uiState.detailLevel == DetailLevel.DETAILED,
-                onClick = { onDetailLevelChange(DetailLevel.DETAILED) }
-            )
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
-        ) {
-            TextButton(onClick = onDismiss) {
-                Text("キャンセル")
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            TextButton(
-                onClick = onSubmit,
-                enabled = !uiState.isSubmitting
-            ) {
-                if (uiState.isSubmitting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Text("追加")
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-    }
-}
-
-@Composable
-private fun CharacterChip(
-    displayName: String,
-    image: ImageBitmap?,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                image?.let { bitmap ->
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(MaterialTheme.shapes.small)
-                    ) {
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .height(80.dp)
-                                .offset(y = (-4).dp),
-                            contentScale = ContentScale.FillHeight,
-                            alignment = Alignment.TopCenter
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                }
-                Text(displayName)
-            }
-        }
-    )
-}
-
-@Composable
-private fun DetailLevelOption(
-    label: String,
-    description: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectable(
-                selected = selected,
-                onClick = onClick,
-                role = Role.RadioButton
-            )
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RadioButton(
-            selected = selected,
-            onClick = null
-        )
-        Column(modifier = Modifier.padding(start = 8.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-private fun formatDate(timestamp: Long): String {
-    val sdf = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault())
-    return sdf.format(Date(timestamp))
-}

@@ -112,16 +112,17 @@ data class SynthesisResult(
 @Singleton
 class VoicevoxService @Inject constructor() {
 
-    private var baseUrl: String = BuildConfig.VOICEVOX_URL.ifBlank { "http://localhost:50021" }
-    private var selectedSpeakerId: Int = 3 // Default: ずんだもん (ノーマル)
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val baseUrl: String = BuildConfig.VOICEVOX_URL.ifBlank { "http://localhost:50021" }.trimEnd('/')
 
     companion object {
+        private val client = OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+
+        private const val DEFAULT_SPEAKER_ID = 3 // ずんだもん (ノーマル)
+        private const val WAV_HEADER_SIZE = 44
         // VOICEVOX speaker IDs
         val SPEAKERS = listOf(
             Speaker(3, "ずんだもん", "ノーマル"),
@@ -191,22 +192,22 @@ class VoicevoxService @Inject constructor() {
         }
     }
 
-    fun configure(url: String, speakerName: String) {
-        baseUrl = url.trimEnd('/')
-        selectedSpeakerId = findSpeakerByName(speakerName)?.id ?: 3
-        Timber.d("VOICEVOX configured: url=$baseUrl, speaker=$speakerName (id=$selectedSpeakerId)")
-    }
-
-    fun setSpeaker(speakerName: String) {
-        selectedSpeakerId = findSpeakerByName(speakerName)?.id ?: 3
-        Timber.d("VOICEVOX speaker set: $speakerName (id=$selectedSpeakerId)")
-    }
-
-    // セグメントリストを合成してWAVを結合（タイムライン情報付き）
+    /**
+     * セグメントリストを音声合成してWAVファイルを結合する
+     *
+     * @param segments 感情付きテキストセグメントのリスト
+     * @param pronunciations 英語→読み仮名の変換辞書
+     * @param speakerName スピーカー名（例: "ずんだもん"）
+     * @return 結合された音声データとタイムライン情報
+     * @throws Exception 音声合成に失敗した場合
+     */
     suspend fun synthesizeSegmentsWithTimeline(
         segments: List<ScriptSegment>,
-        pronunciations: List<Pronunciation> = emptyList()
+        pronunciations: List<Pronunciation> = emptyList(),
+        speakerName: String = "ずんだもん"
     ): SynthesisResult {
+        val speakerId = findSpeakerByName(speakerName)?.id ?: DEFAULT_SPEAKER_ID
+        Timber.d("Using speaker: $speakerName (id=$speakerId)")
         if (segments.isEmpty()) {
             throw Exception("No segments to synthesize")
         }
@@ -230,7 +231,7 @@ class VoicevoxService @Inject constructor() {
                 Timber.d("  Applied pronunciations: ${segment.text.take(30)} -> ${textForSynthesis.take(30)}")
             }
 
-            val audioData = synthesizeWithParams(textForSynthesis, params)
+            val audioData = synthesizeWithParams(textForSynthesis, params, speakerId)
             val durationMs = calculateWavDurationMs(audioData)
 
             // タイムラインには元のテキストを保持（画面表示用）
@@ -265,14 +266,26 @@ class VoicevoxService @Inject constructor() {
         return result
     }
 
-    // 後方互換用：タイムラインなしでByteArrayのみ返す
-    suspend fun synthesizeSegments(segments: List<ScriptSegment>): ByteArray {
-        return synthesizeSegmentsWithTimeline(segments).audioData
+    /**
+     * セグメントリストを音声合成（タイムラインなし）
+     * @param segments 感情付きテキストセグメントのリスト
+     * @param speakerName スピーカー名
+     * @return 結合された音声データ
+     */
+    suspend fun synthesizeSegments(
+        segments: List<ScriptSegment>,
+        speakerName: String = "ずんだもん"
+    ): ByteArray {
+        return synthesizeSegmentsWithTimeline(segments, emptyList(), speakerName).audioData
     }
 
-    // WAVファイルの長さをミリ秒で計算
+    /**
+     * WAVファイルの長さをミリ秒で計算
+     * @param wavData WAVファイルのバイト配列
+     * @return 長さ（ミリ秒）
+     */
     private fun calculateWavDurationMs(wavData: ByteArray): Long {
-        if (wavData.size < 44) return 0
+        if (wavData.size < WAV_HEADER_SIZE) return 0
 
         val buffer = ByteBuffer.wrap(wavData).order(ByteOrder.LITTLE_ENDIAN)
         buffer.position(22)
@@ -281,7 +294,7 @@ class VoicevoxService @Inject constructor() {
         buffer.position(34)
         val bitsPerSample = buffer.short.toInt()
 
-        val dataSize = wavData.size - 44
+        val dataSize = wavData.size - WAV_HEADER_SIZE
         val bytesPerSample = numChannels * bitsPerSample / 8
 
         return if (bytesPerSample > 0 && sampleRate > 0) {
@@ -291,63 +304,86 @@ class VoicevoxService @Inject constructor() {
         }
     }
 
-    // 後方互換用：単一テキストを合成
-    suspend fun synthesize(text: String): ByteArray {
+    /**
+     * 単一テキストを音声合成
+     * @param text 合成するテキスト
+     * @param speakerName スピーカー名
+     * @return 音声データ（WAV形式）
+     */
+    suspend fun synthesize(text: String, speakerName: String = "ずんだもん"): ByteArray {
+        val speakerId = findSpeakerByName(speakerName)?.id ?: DEFAULT_SPEAKER_ID
         val params = EMOTION_PARAMS[Emotion.NEUTRAL]!!
-        return synthesizeWithParams(text, params)
+        return synthesizeWithParams(text, params, speakerId)
     }
 
-    private suspend fun synthesizeWithParams(text: String, params: EmotionParams): ByteArray {
-        // Step 1: Create audio query
-        val queryRequest = Request.Builder()
-            .url("$baseUrl/audio_query?text=${java.net.URLEncoder.encode(text, "UTF-8")}&speaker=$selectedSpeakerId")
-            .post("".toRequestBody("application/json".toMediaType()))
-            .build()
+    private suspend fun synthesizeWithParams(text: String, params: EmotionParams, speakerId: Int): ByteArray {
+        try {
+            // Step 1: Create audio query
+            val queryRequest = Request.Builder()
+                .url("$baseUrl/audio_query?text=${java.net.URLEncoder.encode(text, "UTF-8")}&speaker=$speakerId")
+                .post("".toRequestBody("application/json".toMediaType()))
+                .build()
 
-        val queryResponse = client.newCall(queryRequest).execute()
-        if (!queryResponse.isSuccessful) {
-            throw Exception("Failed to create audio query: ${queryResponse.code}")
+            val queryResponse = client.newCall(queryRequest).execute()
+            if (!queryResponse.isSuccessful) {
+                Timber.e("Audio query failed: ${queryResponse.code}")
+                throw Exception("音声合成サーバーに接続できませんでした")
+            }
+
+            val audioQuery = queryResponse.body?.string()
+                ?: throw Exception("音声合成の準備に失敗しました")
+
+            // Apply emotion parameters
+            val modifiedQuery = audioQuery
+                .replace(Regex(""""speedScale"\s*:\s*[\d.]+"""), """"speedScale": ${params.speedScale}""")
+                .replace(Regex(""""pitchScale"\s*:\s*[-\d.]+"""), """"pitchScale": ${params.pitchScale}""")
+                .replace(Regex(""""intonationScale"\s*:\s*[\d.]+"""), """"intonationScale": ${params.intonationScale}""")
+                .replace(Regex(""""volumeScale"\s*:\s*[\d.]+"""), """"volumeScale": ${params.volumeScale}""")
+
+            // Step 2: Synthesize audio
+            val synthesisRequest = Request.Builder()
+                .url("$baseUrl/synthesis?speaker=$speakerId")
+                .post(modifiedQuery.toRequestBody("application/json".toMediaType()))
+                .build()
+
+            val synthesisResponse = client.newCall(synthesisRequest).execute()
+            if (!synthesisResponse.isSuccessful) {
+                Timber.e("Synthesis failed: ${synthesisResponse.code}")
+                throw Exception("音声の合成に失敗しました")
+            }
+
+            return synthesisResponse.body?.bytes()
+                ?: throw Exception("音声データの取得に失敗しました")
+        } catch (e: java.net.UnknownHostException) {
+            Timber.e(e, "VOICEVOX server unreachable")
+            throw Exception("音声合成サーバーに接続できません。ネットワーク接続を確認してください", e)
+        } catch (e: java.net.SocketTimeoutException) {
+            Timber.e(e, "VOICEVOX request timeout")
+            throw Exception("音声合成がタイムアウトしました。時間をおいて再試行してください", e)
+        } catch (e: Exception) {
+            if (e.message?.startsWith("音声") == true) {
+                throw e // Already user-friendly
+            }
+            Timber.e(e, "VOICEVOX synthesis error")
+            throw Exception("音声の合成に失敗しました", e)
         }
-
-        val audioQuery = queryResponse.body?.string()
-            ?: throw Exception("Empty audio query response")
-
-        // Apply emotion parameters
-        var modifiedQuery = audioQuery
-            .replace(Regex(""""speedScale"\s*:\s*[\d.]+"""), """"speedScale": ${params.speedScale}""")
-            .replace(Regex(""""pitchScale"\s*:\s*[-\d.]+"""), """"pitchScale": ${params.pitchScale}""")
-            .replace(Regex(""""intonationScale"\s*:\s*[\d.]+"""), """"intonationScale": ${params.intonationScale}""")
-            .replace(Regex(""""volumeScale"\s*:\s*[\d.]+"""), """"volumeScale": ${params.volumeScale}""")
-
-        // Step 2: Synthesize audio
-        val synthesisRequest = Request.Builder()
-            .url("$baseUrl/synthesis?speaker=$selectedSpeakerId")
-            .post(modifiedQuery.toRequestBody("application/json".toMediaType()))
-            .build()
-
-        val synthesisResponse = client.newCall(synthesisRequest).execute()
-        if (!synthesisResponse.isSuccessful) {
-            throw Exception("Failed to synthesize audio: ${synthesisResponse.code}")
-        }
-
-        return synthesisResponse.body?.bytes()
-            ?: throw Exception("Empty synthesis response")
     }
 
-    // 複数のWAVファイルを結合
+    /**
+     * 複数のWAVファイルを結合
+     * @param wavChunks WAVファイルのバイト配列リスト
+     * @return 結合されたWAVファイル
+     */
     private fun combineWavFiles(wavChunks: List<ByteArray>): ByteArray {
         if (wavChunks.size == 1) {
             return wavChunks[0]
         }
 
-        // WAVファイルのヘッダーは44バイト
-        val headerSize = 44
-
         // 全てのオーディオデータを結合
         val audioDataStream = ByteArrayOutputStream()
         wavChunks.forEach { wav ->
-            if (wav.size > headerSize) {
-                audioDataStream.write(wav, headerSize, wav.size - headerSize)
+            if (wav.size > WAV_HEADER_SIZE) {
+                audioDataStream.write(wav, WAV_HEADER_SIZE, wav.size - WAV_HEADER_SIZE)
             }
         }
         val combinedAudioData = audioDataStream.toByteArray()

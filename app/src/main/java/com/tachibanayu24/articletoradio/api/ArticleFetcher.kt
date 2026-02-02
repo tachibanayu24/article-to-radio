@@ -15,14 +15,25 @@ data class ArticleContent(
     val publishedAt: String? = null  // ISO 8601 or human-readable date
 )
 
+/**
+ * Web記事のコンテンツを取得するサービス
+ */
 @Singleton
 class ArticleFetcher @Inject constructor() {
 
     companion object {
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         private const val TIMEOUT_MS = 30000
+        private const val MAX_CONTENT_LENGTH = 50000
     }
 
+    /**
+     * 指定URLから記事コンテンツを取得する
+     *
+     * @param url 記事のURL
+     * @return 記事コンテンツ（タイトル、本文、公開日など）
+     * @throws Exception 取得に失敗した場合
+     */
     suspend fun fetch(url: String): ArticleContent = withContext(Dispatchers.IO) {
         try {
             val doc = Jsoup.connect(url)
@@ -44,7 +55,41 @@ class ArticleFetcher @Inject constructor() {
             )
         } catch (e: Exception) {
             Timber.e(e, "Failed to fetch article: $url")
-            throw Exception("記事の取得に失敗しました: ${e.message}")
+            throw Exception(toUserFriendlyMessage(e), e)
+        }
+    }
+
+    /**
+     * 技術的なエラーメッセージをユーザー向けに変換
+     */
+    private fun toUserFriendlyMessage(e: Exception): String {
+        val message = e.message ?: ""
+        return when {
+            message.contains("Unable to resolve host") ||
+            message.contains("No address associated with hostname") ||
+            message.contains("UnknownHostException") ->
+                "ネットワーク接続を確認してください"
+
+            message.contains("timeout", ignoreCase = true) ||
+            message.contains("SocketTimeoutException") ->
+                "接続がタイムアウトしました。時間をおいて再試行してください"
+
+            message.contains("Connection refused") ->
+                "サーバーに接続できませんでした"
+
+            message.contains("SSL") || message.contains("Certificate") ->
+                "セキュリティエラーが発生しました"
+
+            message.contains("404") ->
+                "記事が見つかりませんでした"
+
+            message.contains("403") ->
+                "この記事へのアクセスが拒否されました"
+
+            message.contains("500") || message.contains("502") || message.contains("503") ->
+                "サーバーエラーが発生しました。時間をおいて再試行してください"
+
+            else -> "記事の取得に失敗しました"
         }
     }
 
@@ -138,6 +183,6 @@ class ArticleFetcher @Inject constructor() {
             .replace(Regex("\\s+"), " ")
             .replace(Regex("\\n{3,}"), "\n\n")
             .trim()
-            .take(50000) // Limit to prevent extremely long articles
+            .take(MAX_CONTENT_LENGTH)
     }
 }

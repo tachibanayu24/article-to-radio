@@ -30,7 +30,8 @@ class ArticleProcessingWorker @AssistedInject constructor(
 
     companion object {
         const val WORK_NAME = "article_processing"
-        const val MAX_PARALLEL = 3 // 最大並列数
+        const val MAX_PARALLEL = 3
+        private const val AUDIO_DIRECTORY = "audio"
     }
 
     override suspend fun doWork(): Result {
@@ -88,18 +89,16 @@ class ArticleProcessingWorker @AssistedInject constructor(
             articleRepository.updateStatus(article.id, ProcessingStatus.SYNTHESIZING_AUDIO)
             Timber.d("[${article.id}] Synthesizing audio with VOICEVOX (${scriptResult.segments.size} segments)...")
 
-            // VoicevoxServiceの新しいインスタンスを使用（並列処理対応）
-            val voicevox = VoicevoxService()
-            voicevox.setSpeaker(speakerName)
-
+            // 注入されたVoicevoxServiceを使用（スレッドセーフ・無状態）
             val (audioData, emotionTimeline) = if (scriptResult.segments.isNotEmpty()) {
-                val result = voicevox.synthesizeSegmentsWithTimeline(
+                val result = voicevoxService.synthesizeSegmentsWithTimeline(
                     scriptResult.segments,
-                    scriptResult.pronunciations
+                    scriptResult.pronunciations,
+                    speakerName
                 )
                 result.audioData to result.timeline
             } else {
-                voicevox.synthesize(scriptResult.script) to emptyList()
+                voicevoxService.synthesize(scriptResult.script, speakerName) to emptyList()
             }
 
             // タイムラインをJSON文字列に変換（台本テキストを含む）
@@ -114,7 +113,8 @@ class ArticleProcessingWorker @AssistedInject constructor(
             } else null
 
             // Step 4: Save audio file
-            val audioFile = File(context.filesDir, "audio_${article.id}.wav")
+            val audioDir = File(context.filesDir, AUDIO_DIRECTORY).apply { mkdirs() }
+            val audioFile = File(audioDir, "${article.id}.wav")
             audioFile.writeBytes(audioData)
             Timber.d("[${article.id}] Audio saved: ${audioFile.absolutePath}")
 
