@@ -9,6 +9,7 @@ import java.util.Locale
  */
 object DateFormatter {
     private val cardFormat = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault())
+    private val shortDateFormat = SimpleDateFormat("M/d", Locale.getDefault())
     private val historyFormat = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault())
 
     /**
@@ -17,6 +18,13 @@ object DateFormatter {
      * @return フォーマットされた日付文字列
      */
     fun formatCardDate(timestamp: Long): String = cardFormat.format(Date(timestamp))
+
+    /**
+     * 短い日付フォーマット（M/d）
+     * @param timestamp UNIXタイムスタンプ（ミリ秒）
+     * @return フォーマットされた日付文字列
+     */
+    fun formatShortDate(timestamp: Long): String = shortDateFormat.format(Date(timestamp))
 
     /**
      * 履歴画面用の日付フォーマット（yyyy/MM/dd HH:mm）

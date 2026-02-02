@@ -2,9 +2,12 @@ package com.tachibanayu24.articletoradio.api
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import timber.log.Timber
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,8 +26,15 @@ class ArticleFetcher @Inject constructor() {
 
     companion object {
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-        private const val TIMEOUT_MS = 30000
+        private const val TIMEOUT_MS = 30000L
         private const val MAX_CONTENT_LENGTH = 50000
+
+        private val client = OkHttpClient.Builder()
+            .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
     }
 
     /**
@@ -36,10 +46,22 @@ class ArticleFetcher @Inject constructor() {
      */
     suspend fun fetch(url: String): ArticleContent = withContext(Dispatchers.IO) {
         try {
-            val doc = Jsoup.connect(url)
-                .userAgent(USER_AGENT)
-                .timeout(TIMEOUT_MS)
-                .get()
+            // OkHttpでHTMLを取得
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .build()
+
+            val response = client.newCall(request).execute()
+            if (!response.isSuccessful) {
+                throw Exception("HTTP ${response.code}")
+            }
+
+            val html = response.body?.string()
+                ?: throw Exception("Empty response body")
+
+            // JsoupでHTMLをパース
+            val doc = Jsoup.parse(html, url)
 
             val title = extractTitle(doc)
             val content = extractContent(doc)
@@ -131,12 +153,12 @@ class ArticleFetcher @Inject constructor() {
     }
 
     private fun formatDate(dateString: String): String {
-        // Try to parse ISO 8601 date and format nicely
+        // ISO 8601をMM/dd形式に変換
         return try {
             val date = dateString.take(10) // Take YYYY-MM-DD part
             if (date.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
                 val parts = date.split("-")
-                "${parts[0]}年${parts[1].toInt()}月${parts[2].toInt()}日"
+                "${parts[1].toInt()}/${parts[2].toInt()}"
             } else {
                 dateString
             }

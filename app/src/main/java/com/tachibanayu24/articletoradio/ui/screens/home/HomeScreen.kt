@@ -22,12 +22,20 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachMoney
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -44,8 +52,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -59,7 +69,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -94,8 +106,9 @@ fun HomeScreen(
     val pendingCount by viewModel.pendingCount.collectAsState()
     val articles by viewModel.articles.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var showAddSheet by remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var articleToDelete by remember { mutableStateOf<Article?>(null) }
     val clipboardManager = LocalClipboardManager.current
 
@@ -118,7 +131,7 @@ fun HomeScreen(
 
     LaunchedEffect(uiState.showSuccess) {
         if (uiState.showSuccess) {
-            snackbarHostState.showSnackbar("キューに追加しました")
+            snackbarHostState.showSnackbar("処理を開始しました")
             viewModel.dismissSuccess()
             showAddSheet = false
         }
@@ -172,6 +185,11 @@ fun HomeScreen(
                 }
             }
         } else {
+            // 未視聴と視聴済みに分ける
+            val unlistenedArticles = articles.filter { !it.isListened }
+            val listenedArticles = articles.filter { it.isListened }
+            var isListenedExpanded by remember { mutableStateOf(false) }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -179,47 +197,89 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(articles, key = { it.id }) { article ->
-                    val dismissState = rememberSwipeToDismissBoxState(
-                        confirmValueChange = { dismissValue ->
-                            if (dismissValue == SwipeToDismissBoxValue.EndToStart) {
-                                articleToDelete = article
-                            }
-                            false // ダイアログで確認するので自動で消さない
-                        }
-                    )
-
-                    SwipeToDismissBox(
-                        state = dismissState,
-                        backgroundContent = {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(MaterialTheme.shapes.medium)
-                                    .background(MaterialTheme.colorScheme.errorContainer)
-                                    .padding(horizontal = 20.dp),
-                                contentAlignment = Alignment.CenterEnd
-                            ) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "削除",
-                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                // 未視聴の記事
+                items(unlistenedArticles, key = { it.id }) { article ->
+                    SwipeableArticleCard(
+                        article = article,
+                        onDelete = { articleToDelete = article },
+                        onToggleListened = {
+                            val wasListened = article.isListened
+                            viewModel.toggleListened(article.id, wasListened)
+                            scope.launch {
+                                val result = snackbarHostState.showSnackbar(
+                                    message = if (wasListened) "未視聴に戻しました" else "視聴済みにしました",
+                                    actionLabel = "元に戻す",
+                                    duration = SnackbarDuration.Short
                                 )
-                            }
-                        },
-                        enableDismissFromStartToEnd = false,
-                        enableDismissFromEndToStart = true
-                    ) {
-                        ArticleCard(
-                            article = article,
-                            onClick = {
-                                if (article.status == ProcessingStatus.COMPLETED) {
-                                    onNavigateToPlayer(article.id)
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    viewModel.toggleListened(article.id, !wasListened)
                                 }
                             }
-                        )
+                        },
+                        onClick = {
+                            if (article.status == ProcessingStatus.COMPLETED) {
+                                onNavigateToPlayer(article.id)
+                            }
+                        },
+                        onRetry = { viewModel.retryArticle(article.id) }
+                    )
+                }
+
+                // 視聴済みアコーディオン
+                if (listenedArticles.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isListenedExpanded = !isListenedExpanded }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                if (isListenedExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "視聴済み（${listenedArticles.size}）",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (isListenedExpanded) {
+                        items(listenedArticles, key = { it.id }) { article ->
+                            SwipeableArticleCard(
+                                article = article,
+                                onDelete = { articleToDelete = article },
+                                onToggleListened = {
+                                    val wasListened = article.isListened
+                                    viewModel.toggleListened(article.id, wasListened)
+                                    scope.launch {
+                                        val result = snackbarHostState.showSnackbar(
+                                            message = if (wasListened) "未視聴に戻しました" else "視聴済みにしました",
+                                            actionLabel = "元に戻す",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed) {
+                                            viewModel.toggleListened(article.id, !wasListened)
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    if (article.status == ProcessingStatus.COMPLETED) {
+                                        onNavigateToPlayer(article.id)
+                                    }
+                                },
+                                onRetry = { viewModel.retryArticle(article.id) }
+                            )
+                        }
                     }
                 }
+
                 item { Spacer(modifier = Modifier.height(80.dp)) } // FAB用のスペース
             }
         }
@@ -267,10 +327,88 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableArticleCard(
+    article: Article,
+    onDelete: () -> Unit,
+    onToggleListened: () -> Unit,
+    onClick: () -> Unit,
+    onRetry: () -> Unit
+) {
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { dismissValue ->
+            when (dismissValue) {
+                SwipeToDismissBoxValue.EndToStart -> {
+                    onDelete()
+                    false
+                }
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    onToggleListened()
+                    false
+                }
+                else -> false
+            }
+        }
+    )
+
+    SwipeToDismissBox(
+        state = dismissState,
+        backgroundContent = {
+            val direction = dismissState.dismissDirection
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(
+                        when (direction) {
+                            SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
+                            SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer
+                            else -> MaterialTheme.colorScheme.surface
+                        }
+                    )
+                    .padding(horizontal = 20.dp),
+                contentAlignment = when (direction) {
+                    SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
+                    SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                    else -> Alignment.Center
+                }
+            ) {
+                when (direction) {
+                    SwipeToDismissBoxValue.EndToStart -> {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "削除",
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                    SwipeToDismissBoxValue.StartToEnd -> {
+                        Icon(
+                            if (article.isListened) Icons.Default.RadioButtonUnchecked else Icons.Default.CheckCircle,
+                            contentDescription = if (article.isListened) "未視聴にする" else "視聴済みにする",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    else -> {}
+                }
+            }
+        },
+        enableDismissFromStartToEnd = true,
+        enableDismissFromEndToStart = true
+    ) {
+        ArticleCard(
+            article = article,
+            onClick = onClick,
+            onRetry = onRetry
+        )
+    }
+}
+
 @Composable
 private fun ArticleCard(
     article: Article,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val characterImage = remember(article.characterId) {
@@ -323,12 +461,18 @@ private fun ArticleCard(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
+                        // タイトルの行数に応じてサマリーの行数を調整
+                        var titleLineCount by remember { mutableStateOf(1) }
                         Text(
                             text = article.title ?: article.url,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { result ->
+                                titleLineCount = result.lineCount
+                            }
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         if (article.summary != null) {
@@ -336,46 +480,111 @@ private fun ArticleCard(
                                 text = article.summary,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                maxLines = if (titleLineCount <= 1) 2 else 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                         }
-                        // 詳細度 + メタ情報
-                        val detailLevelText = when (article.detailLevel) {
-                            DetailLevel.BRIEF -> "ざっくり"
-                            DetailLevel.MODERATE -> "ほどほど"
-                            DetailLevel.DETAILED -> "くわしく"
-                        }
-                        Text(
-                            text = buildString {
-                                append(detailLevelText)
-                                append("  |  作成 ${DateFormatter.formatCardDate(article.createdAt)}")
-                                if (article.publishedAt != null) {
-                                    append("  |  公開 ${article.publishedAt}")
+                        // メタ情報（アイコン付き）
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // 再生時間
+                            if (article.duration > 0) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.Schedule,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Text(
+                                        text = DateFormatter.formatPlaybackTime(article.duration),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                        if (article.estimatedCostUsd != null) {
-                            Text(
-                                text = "API: $${String.format("%.4f", article.estimatedCostUsd)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary
-                            )
+                            }
+                            // 公開日
+                            if (article.publishedAt != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.CalendarToday,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Text(
+                                        text = article.publishedAt,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            // 詳細度
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = when (article.detailLevel) {
+                                        DetailLevel.BRIEF -> "ざっくり"
+                                        DetailLevel.MODERATE -> "ほどほど"
+                                        DetailLevel.DETAILED -> "くわしく"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        // エラーメッセージ表示
-                        if (article.status == ProcessingStatus.FAILED && article.errorMessage != null) {
+                        // 費用（控えめに表示）
+                        if (article.estimatedCostUsd != null) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.AttachMoney,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(12.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                )
+                                Text(
+                                    text = String.format("%.4f", article.estimatedCostUsd),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                )
+                            }
+                        }
+                        // エラーメッセージと再試行ボタン
+                        if (article.status == ProcessingStatus.FAILED) {
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = article.errorMessage,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = article.errorMessage ?: "エラーが発生しました",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = onRetry,
+                                    modifier = Modifier.padding(start = 8.dp)
+                                ) {
+                                    Text(
+                                        text = "再試行",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
                         }
                     }
                 }

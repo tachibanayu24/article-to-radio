@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tachibanayu24.articletoradio.data.entity.Article
 import com.tachibanayu24.articletoradio.data.entity.DetailLevel
+import com.tachibanayu24.articletoradio.data.entity.ProcessingStatus
 import com.tachibanayu24.articletoradio.data.repository.ArticleRepository
 import com.tachibanayu24.articletoradio.data.settingsDataStore
 import com.tachibanayu24.articletoradio.data.SettingsKeys
@@ -24,7 +25,7 @@ import javax.inject.Inject
 
 data class HomeUiState(
     val url: String = "",
-    val detailLevel: DetailLevel = DetailLevel.MODERATE,
+    val detailLevel: DetailLevel = DetailLevel.DETAILED,
     val characterId: String = "zundamon",
     val isSubmitting: Boolean = false,
     val errorMessage: String? = null,
@@ -89,12 +90,12 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = currentState.copy(isSubmitting = true)
             try {
-                articleRepository.createArticle(
+                val articleId = articleRepository.createArticle(
                     url = currentState.url,
                     detailLevel = currentState.detailLevel,
                     characterId = currentState.characterId
                 )
-                processingScheduler.scheduleProcessing()
+                processingScheduler.scheduleProcessing(articleId)
                 _uiState.value = HomeUiState(
                     showSuccess = true,
                     characterId = currentState.characterId // キャラクター選択を引き継ぐ
@@ -115,6 +116,25 @@ class HomeViewModel @Inject constructor(
     fun deleteArticle(id: Long) {
         viewModelScope.launch {
             articleRepository.deleteArticle(id)
+        }
+    }
+
+    /**
+     * 失敗した記事を再試行する
+     */
+    fun retryArticle(id: Long) {
+        viewModelScope.launch {
+            articleRepository.updateStatus(id, ProcessingStatus.PENDING, null)
+            processingScheduler.scheduleProcessing(id)
+        }
+    }
+
+    /**
+     * 視聴済み状態をトグルする
+     */
+    fun toggleListened(id: Long, isCurrentlyListened: Boolean) {
+        viewModelScope.launch {
+            articleRepository.toggleListened(id, isCurrentlyListened)
         }
     }
 

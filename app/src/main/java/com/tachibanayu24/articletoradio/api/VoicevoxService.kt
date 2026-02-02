@@ -162,8 +162,8 @@ class VoicevoxService @Inject constructor() {
             ),
             Emotion.EXCITED to EmotionParams(
                 speedScale = 1.35f,
-                pitchScale = 0.08f,
-                intonationScale = 1.4f
+                pitchScale = 0.05f,
+                intonationScale = 1.25f
             ),
             Emotion.SERIOUS to EmotionParams(
                 speedScale = 1.15f,
@@ -172,8 +172,8 @@ class VoicevoxService @Inject constructor() {
             ),
             Emotion.HAPPY to EmotionParams(
                 speedScale = 1.3f,
-                pitchScale = 0.1f,
-                intonationScale = 1.3f
+                pitchScale = 0.05f,
+                intonationScale = 1.18f
             ),
             Emotion.SAD to EmotionParams(
                 speedScale = 1.1f,

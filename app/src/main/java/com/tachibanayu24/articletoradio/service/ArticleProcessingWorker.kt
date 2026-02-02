@@ -12,9 +12,6 @@ import com.tachibanayu24.articletoradio.data.entity.ProcessingStatus
 import com.tachibanayu24.articletoradio.data.repository.ArticleRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import timber.log.Timber
 import java.io.File
 
@@ -29,35 +26,31 @@ class ArticleProcessingWorker @AssistedInject constructor(
 ) : CoroutineWorker(context, workerParams) {
 
     companion object {
-        const val WORK_NAME = "article_processing"
-        const val MAX_PARALLEL = 3
+        const val KEY_ARTICLE_ID = "article_id"
         private const val AUDIO_DIRECTORY = "audio"
     }
 
     override suspend fun doWork(): Result {
-        Timber.d("ArticleProcessingWorker started")
-
-        // ペンディング記事がなくなるまで繰り返し処理
-        while (true) {
-            val pendingArticles = articleRepository.getAllPendingArticles()
-            if (pendingArticles.isEmpty()) {
-                Timber.d("No more pending articles")
-                break
-            }
-
-            Timber.d("Processing ${pendingArticles.size} articles in parallel (max $MAX_PARALLEL)")
-
-            // MAX_PARALLEL件ずつ並列処理
-            pendingArticles.chunked(MAX_PARALLEL).forEach { batch ->
-                coroutineScope {
-                    batch.map { article ->
-                        async { processArticle(article) }
-                    }.awaitAll()
-                }
-            }
+        val articleId = inputData.getLong(KEY_ARTICLE_ID, -1L)
+        if (articleId == -1L) {
+            Timber.e("Article ID not provided")
+            return Result.failure()
         }
 
-        Timber.d("ArticleProcessingWorker completed")
+        Timber.d("Processing article: $articleId")
+
+        val article = articleRepository.getArticleByIdOnce(articleId)
+        if (article == null) {
+            Timber.e("Article not found: $articleId")
+            return Result.failure()
+        }
+
+        if (article.status != ProcessingStatus.PENDING) {
+            Timber.d("Article $articleId is not pending (status: ${article.status})")
+            return Result.success()
+        }
+
+        processArticle(article)
         return Result.success()
     }
 

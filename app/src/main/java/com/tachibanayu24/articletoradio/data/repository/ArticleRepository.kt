@@ -21,10 +21,16 @@ class ArticleRepository @Inject constructor(
     fun getAllArticles(): Flow<List<Article>> = articleDao.getAllArticles()
 
     /**
-     * 指定IDの記事を取得
+     * 指定IDの記事を取得（Flow）
      * @param id 記事ID
      */
     fun getArticleById(id: Long): Flow<Article?> = articleDao.getArticleByIdFlow(id)
+
+    /**
+     * 指定IDの記事を取得（一度だけ）
+     * @param id 記事ID
+     */
+    suspend fun getArticleByIdOnce(id: Long): Article? = articleDao.getArticleById(id)
 
     /**
      * 処理待ちの記事数を取得
@@ -153,5 +159,26 @@ class ArticleRepository @Inject constructor(
      */
     suspend fun markAsListened(id: Long) {
         articleDao.markAsListened(id)
+    }
+
+    /**
+     * 未視聴としてマーク
+     * @param id 記事ID
+     */
+    suspend fun markAsUnlistened(id: Long) {
+        articleDao.markAsUnlistened(id)
+    }
+
+    /**
+     * 視聴済み状態をトグル
+     * @param id 記事ID
+     * @param isCurrentlyListened 現在視聴済みかどうか
+     */
+    suspend fun toggleListened(id: Long, isCurrentlyListened: Boolean) {
+        if (isCurrentlyListened) {
+            articleDao.markAsUnlistened(id)
+        } else {
+            articleDao.markAsListened(id)
+        }
     }
 }

@@ -147,6 +147,10 @@ class PlayerViewModel @Inject constructor(
         // 再生速度を設定
         controller.setPlaybackSpeed(pendingSpeed)
 
+        // 自動再生を開始
+        controller.play()
+        _uiState.value = _uiState.value.copy(isPlaying = true)
+
         // リスナーを追加
         controller.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {

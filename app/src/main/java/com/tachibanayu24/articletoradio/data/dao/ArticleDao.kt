@@ -49,6 +49,9 @@ interface ArticleDao {
     @Query("UPDATE articles SET listenedAt = :listenedAt WHERE id = :id")
     suspend fun markAsListened(id: Long, listenedAt: Long = System.currentTimeMillis())
 
+    @Query("UPDATE articles SET listenedAt = NULL WHERE id = :id")
+    suspend fun markAsUnlistened(id: Long)
+
     @Query("SELECT * FROM articles WHERE status = :status ORDER BY createdAt DESC")
     fun getCompletedArticles(status: ProcessingStatus = ProcessingStatus.COMPLETED): Flow<List<Article>>
 }
