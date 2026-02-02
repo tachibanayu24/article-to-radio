@@ -1,11 +1,15 @@
 package com.tachibanayu24.articletoradio.service
 
+import com.tachibanayu24.articletoradio.api.ArticleCandidate
+import com.tachibanayu24.articletoradio.api.ArticleFetcher
 import com.tachibanayu24.articletoradio.api.GeminiFilterService
 import com.tachibanayu24.articletoradio.api.GoogleNewsRssFetcher
-import com.tachibanayu24.articletoradio.api.RssArticle
 import com.tachibanayu24.articletoradio.data.entity.DetailLevel
 import com.tachibanayu24.articletoradio.data.repository.ArticleRepository
 import com.tachibanayu24.articletoradio.util.CharacterUtil
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -35,6 +39,7 @@ data class AddedArticle(
 @Singleton
 class RecommendationService @Inject constructor(
     private val rssFetcher: GoogleNewsRssFetcher,
+    private val articleFetcher: ArticleFetcher,
     private val geminiFilter: GeminiFilterService,
     private val articleRepository: ArticleRepository,
     private val processingScheduler: ProcessingScheduler
@@ -44,8 +49,10 @@ class RecommendationService @Inject constructor(
      * 記事推薦を実行
      *
      * 1. Google News RSSから記事一覧を取得
-     * 2. Geminiで関連性の高い記事を選定
-     * 3. 選定された記事をDBに追加し、処理をスケジュール
+     * 2. Google News URLを実際の記事URLに解決
+     * 3. 各記事のコンテンツをプレビュー取得して検証
+     * 4. Geminiで関連性の高い記事を選定
+     * 5. 選定された記事をDBに追加し、処理をスケジュール
      *
      * @param config 推薦設定
      * @return 推薦結果
@@ -66,9 +73,46 @@ class RecommendationService @Inject constructor(
 
         Timber.d("Fetched ${rssArticles.size} articles from RSS")
 
-        // 2. Geminiで記事を選定
+        // 2. Google News URLを実際の記事URLに解決（並列実行）
+        val resolvedArticles = coroutineScope {
+            rssArticles.map { rssArticle ->
+                async {
+                    val resolvedUrl = rssFetcher.resolveRedirect(rssArticle.url)
+                    rssArticle.copy(url = resolvedUrl)
+                }
+            }.awaitAll()
+        }
+
+        Timber.d("Resolved ${resolvedArticles.size} article URLs")
+
+        // 3. 各記事のコンテンツをプレビュー取得（並列実行）
+        val candidates = coroutineScope {
+            resolvedArticles.map { rssArticle ->
+                async {
+                    val preview = articleFetcher.fetchPreview(rssArticle.url)
+                    if (preview.isValid) {
+                        ArticleCandidate(
+                            rssArticle = rssArticle,
+                            contentPreview = preview.contentPreview
+                        )
+                    } else {
+                        Timber.d("Skipping invalid article: ${rssArticle.title} (${preview.contentLength} chars)")
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+
+        if (candidates.isEmpty()) {
+            Timber.w("No valid articles after content validation")
+            return RecommendationResult(0, 0, emptyList())
+        }
+
+        Timber.d("${candidates.size}/${rssArticles.size} articles passed content validation")
+
+        // 4. Geminiで記事を選定
         val filterResult = geminiFilter.filterArticles(
-            articles = rssArticles,
+            candidates = candidates,
             keywords = config.keywords,
             maxSelect = config.maxArticlesToCreate
         )
@@ -80,28 +124,27 @@ class RecommendationService @Inject constructor(
 
         Timber.d("Gemini selected ${filterResult.selectedArticles.size} articles")
 
-        // 3. 選定された記事のURLをリダイレクト解決
-        val selectedRssArticles = filterResult.selectedArticles.mapNotNull { selected ->
-            rssArticles.getOrNull(selected.index)?.let { article ->
-                Pair(article, selected.reason)
+        // 5. 選定された記事を取得
+        val selectedCandidates = filterResult.selectedArticles.mapNotNull { selected ->
+            candidates.getOrNull(selected.index)?.let { candidate ->
+                Pair(candidate, selected.reason)
             }
         }
 
-        // 4. 各記事をDBに追加し、処理をスケジュール
+        // 6. 各記事をDBに追加し、処理をスケジュール
         val addedArticles = mutableListOf<AddedArticle>()
         var failedCount = 0
 
-        for ((rssArticle, reason) in selectedRssArticles) {
+        for ((candidate, reason) in selectedCandidates) {
             try {
-                // リダイレクト解決
-                val resolvedUrl = rssFetcher.resolveRedirect(rssArticle.url)
+                val articleUrl = candidate.rssArticle.url
 
                 // キャラクター選択（null の場合はランダム）
                 val characterId = config.characterId ?: selectRandomCharacter()
 
                 // DBに記事を作成
                 val articleId = articleRepository.createArticle(
-                    url = resolvedUrl,
+                    url = articleUrl,
                     detailLevel = config.detailLevel,
                     characterId = characterId
                 )
@@ -112,15 +155,15 @@ class RecommendationService @Inject constructor(
                 addedArticles.add(
                     AddedArticle(
                         articleId = articleId,
-                        title = rssArticle.title,
-                        url = resolvedUrl,
+                        title = candidate.rssArticle.title,
+                        url = articleUrl,
                         reason = reason
                     )
                 )
 
-                Timber.d("Added article: ${rssArticle.title} (id=$articleId, character=$characterId)")
+                Timber.d("Added article: ${candidate.rssArticle.title} (id=$articleId, url=$articleUrl, character=$characterId)")
             } catch (e: Exception) {
-                Timber.e(e, "Failed to add article: ${rssArticle.title}")
+                Timber.e(e, "Failed to add article: ${candidate.rssArticle.title}")
                 failedCount++
             }
         }

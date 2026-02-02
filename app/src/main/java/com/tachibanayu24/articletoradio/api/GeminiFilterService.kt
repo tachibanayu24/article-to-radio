@@ -15,6 +15,11 @@ data class FilteredArticle(
     val reason: String
 )
 
+data class ArticleCandidate(
+    val rssArticle: RssArticle,
+    val contentPreview: String
+)
+
 data class FilterResult(
     val selectedArticles: List<FilteredArticle>,
     val inputTokens: Int,
@@ -48,29 +53,33 @@ class GeminiFilterService @Inject constructor() {
     }
 
     companion object {
-        private const val MODEL_NAME = "gemini-2.0-flash"
+        private const val MODEL_NAME = "gemini-3-flash-preview"
     }
 
     /**
      * 記事リストから関連性の高い記事を選定
      *
-     * @param articles RSS から取得した記事リスト
+     * @param candidates コンテンツ検証済みの記事候補リスト
      * @param keywords 選定基準となるキーワード
      * @param maxSelect 選択する最大記事数
      * @return 選定結果
      */
     suspend fun filterArticles(
-        articles: List<RssArticle>,
+        candidates: List<ArticleCandidate>,
         keywords: List<String>,
         maxSelect: Int = 3
     ): FilterResult {
-        if (articles.isEmpty()) {
+        if (candidates.isEmpty()) {
             return FilterResult(emptyList(), 0, 0)
         }
 
-        val articlesText = articles.mapIndexed { index, article ->
-            "[$index] ${article.title} (出典: ${article.source})"
-        }.joinToString("\n")
+        val articlesText = candidates.mapIndexed { index, candidate ->
+            """
+[$index] ${candidate.rssArticle.title}
+出典: ${candidate.rssArticle.source}
+概要: ${candidate.contentPreview}
+""".trim()
+        }.joinToString("\n\n")
 
         val keywordsText = keywords.joinToString("、")
 
@@ -82,7 +91,8 @@ class GeminiFilterService @Inject constructor() {
 - テーマ: $keywordsText
 - 重複した内容の記事は避ける
 - 具体的な事例やデータを含む記事を優先
-- タイトルが魅力的で内容が充実していそうな記事を選ぶ
+- 概要を読んで内容が充実している記事を選ぶ
+- 記事一覧ページ、タグページ、有料記事（続きは有料会員限定など）は避ける
 
 ## 記事一覧
 $articlesText
@@ -90,6 +100,8 @@ $articlesText
 ## 出力形式
 選んだ記事のインデックス番号と、選んだ理由を簡潔に説明してください。
 """.trimIndent()
+
+        Timber.d("=== Gemini Filter Input ===\n$prompt")
 
         return try {
             val response = model.generateContent(prompt)
@@ -99,9 +111,11 @@ $articlesText
             val outputTokens = usage?.candidatesTokenCount ?: 0
 
             val jsonText = response.text ?: return FilterResult(emptyList(), inputTokens, outputTokens)
-            val parsed = parseFilterResponse(jsonText)
 
+            Timber.d("=== Gemini Filter Output ===\n$jsonText")
             Timber.d("Gemini filter - Input: $inputTokens tokens, Output: $outputTokens tokens")
+
+            val parsed = parseFilterResponse(jsonText)
             Timber.d("Selected ${parsed.size} articles")
             parsed.forEach { article ->
                 Timber.d("  [${article.index}] ${article.reason}")
